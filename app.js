@@ -246,9 +246,9 @@ function leituraAtual(m, regs){
   return v;
 }
 function statusDoc(d, m, leit){
-  if(d.override==='ok') return {st:'ok', txt:'Em dia', det:'definido manualmente'};
-  if(d.override==='vencido') return {st:'venc', txt:'Vencido', det:'definido manualmente'};
-  if(d.override==='na') return {st:'na', txt:'Não possui', det:'não se aplica a este equipamento'};
+  if(d.override==='ok') return {st:'ok', txt:'Em dia', det:d.obs||'definido manualmente'};
+  if(d.override==='vencido') return {st:'venc', txt:'Vencido', det:d.obs||'definido manualmente'};
+  if(d.override==='na') return {st:'na', txt:'Não possui', det:d.obs||'não se aplica a este equipamento'};
   let st=null; const det=[];
   if(d.vence){
     const dias=Math.round((new Date(d.vence+'T00:00')-new Date(hoje()+'T00:00'))/864e5);
@@ -262,7 +262,7 @@ function statusDoc(d, m, leit){
       st=pior(st, rest<=0?'venc':rest<=lim?'prox':'ok');
       det.push(rest<=0?`passou ${num(-rest)} ${u} (era com ${num(d.prox)} ${u})`:`faltam ${num(rest)} ${u} (com ${num(d.prox)} ${u})`); }
   }
-  if(!st) return {st:'sem', txt:'Sem data', det:'preencha o vencimento em ✎'};
+  if(!st) return {st:'sem', txt:'Sem data', det:d.obs?d.obs+' · preencha o vencimento em ✎':'preencha o vencimento em ✎'};
   return {st, txt: st==='venc'?'Vencido':st==='prox'?'Vence em breve':'Em dia', det:det.join(' · ')};
 }
 async function calcAlertas(){
@@ -397,11 +397,12 @@ async function renderDocumentos(){
 }
 function exportarCSV(regs){
   const q=(v)=>`"${String(v??'').replace(/"/g,'""')}"`;
-  const rows=[['Proprietário','Equipamento','Situação','Categoria','Placa','Chassi/Série','Item','Vencimento','Próx. leitura','Status','Detalhe']];
+  const rows=[['Proprietário','Equipamento','Situação','Categoria','Placa','Renavam','Chassi/Série','Item','Vencimento','Próx. leitura','Status','Detalhe']];
   for(const m of maquinas.filter(passaFiltro)){ const leit=leituraAtual(m, regs.filter(r=>r.maquinaId===m.id));
-    const base=[donoDe(m)||'Sem dono', m.nome, SITUACOES[situacaoDe(m)], CATS[m.categoria]?.nome||'', m.placa||'', m.chassi||m.serie||''];
+    const base=[donoDe(m)||'Sem dono', m.nome, SITUACOES[situacaoDe(m)], CATS[m.categoria]?.nome||'', m.placa||'', m.renavam||'', m.chassi||m.serie||''];
     const docs=m.docs||[]; if(!docs.length) rows.push([...base,'','','','','']);
     for(const d of docs){ const s=statusDoc(d,m,leit); rows.push([...base, d.nome, d.vence?dataBR(d.vence):'', d.prox??'', s.txt, s.det]); } }
+
   const csv='\ufeff'+rows.map(r=>r.map(q).join(';')).join('\r\n');
   const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
   a.download=`documentos-frota-${hoje()}.csv`; document.body.appendChild(a); a.click(); a.remove(); toast('Planilha exportada ✔');
@@ -456,7 +457,7 @@ async function renderMaquina(m){
         <div><dt>Situação</dt><dd>${esc(SITUACOES[situacaoDe(m)])}</dd></div>
         <div><dt>Categoria</dt><dd>${esc(CATS[m.categoria]?.nome||'—')}</dd></div>
         <div><dt>Ano</dt><dd>${esc(m.ano||'—')}</dd></div>
-        ${veic?`<div><dt>Placa</dt><dd>${esc(m.placa||'—')}</dd></div><div><dt>Chassi</dt><dd>${esc(m.chassi||'—')}</dd></div>`
+        ${veic?`<div><dt>Placa</dt><dd>${esc(m.placa||'—')}</dd></div><div><dt>Renavam</dt><dd>${esc(m.renavam||'—')}</dd></div><div><dt>Chassi</dt><dd>${esc(m.chassi||'—')}</dd></div>`
               :`<div><dt>Nº de série</dt><dd>${esc(m.serie||'—')}</dd></div>`}
       </dl>
       <h3 class="sec">Documentos e vencimentos</h3>
@@ -1161,6 +1162,7 @@ function formMaquina(m){
         <label class="f only-maq"><span>Nº de série</span><input class="in" name="serie" placeholder="Nº de série / PIN" value="${esc(m.serie||'')}"></label>
         <label class="f only-veic"><span>Placa</span><input class="in" name="placa" placeholder="ABC1D23" value="${esc(m.placa||'')}" style="text-transform:uppercase"></label>
       </div>
+      <label class="f only-veic"><span>Renavam</span><input class="in" name="renavam" inputmode="numeric" placeholder="Nº do Renavam" value="${esc(m.renavam||'')}"></label>
       <label class="f only-veic"><span>Chassi</span><input class="in" name="chassi" placeholder="Nº do chassi" value="${esc(m.chassi||'')}" style="text-transform:uppercase"></label>
       <label class="f"><span>Descrição</span><textarea class="in" name="descricao" rows="2" placeholder="Cor, observações…">${esc(m.descricao||'')}</textarea></label>
       <div class="grid2">
@@ -1187,7 +1189,8 @@ function formMaquina(m){
       <div class="de-top"><input class="in" data-k="nome" value="${esc(d.nome)}" placeholder="Item (ex.: Seguro)"><button type="button" class="pc-rm" aria-label="Remover">✕</button></div>
       <div class="de-row"><label><small>Vence em</small><input class="in" type="date" data-k="vence" value="${esc(d.vence||'')}"></label>
       <label><small>Próx. leitura</small><input class="in" data-k="prox" inputmode="decimal" placeholder="h / km" value="${esc(fmtNum(d.prox))}"></label>
-      <label><small>Status</small><select class="in" data-k="override"><option value="">Automático</option><option value="ok" ${d.override==='ok'?'selected':''}>Em dia</option><option value="vencido" ${d.override==='vencido'?'selected':''}>Vencido</option><option value="na" ${d.override==='na'?'selected':''}>Não possui</option></select></label></div></div>`).join('') || `<p class="note">Nenhum item.</p>`;
+      <label><small>Status</small><select class="in" data-k="override"><option value="">Automático</option><option value="ok" ${d.override==='ok'?'selected':''}>Em dia</option><option value="vencido" ${d.override==='vencido'?'selected':''}>Vencido</option><option value="na" ${d.override==='na'?'selected':''}>Não possui</option></select></label></div>
+      <input class="in sm mt8" data-k="obs" placeholder="Observação (nº, órgão, situação…)" value="${esc(d.obs||'')}"></div>`).join('') || `<p class="note">Nenhum item.</p>`;
     const faltam=nomesPadrao({categoria:f.categoria.value, nome:f.nome.value, tipo:f.tipo.value}).filter(n=>!docs.some(d=>d.nome.trim().toLowerCase()===n.toLowerCase()));
     $('#docSug',body).innerHTML = faltam.length ? `<small class="sug-t">Itens padrão que faltam:</small>`+faltam.map(n=>`<button type="button" class="chip" data-sug="${esc(n)}">＋ ${esc(n)}</button>`).join('') : '';
     $('#docSug',body).querySelectorAll('[data-sug]').forEach(b=>b.onclick=()=>{ docs.push({id:uid(),nome:b.dataset.sug,vence:'',prox:null,override:'',obs:''}); renderDocs(); });
@@ -1202,7 +1205,7 @@ function formMaquina(m){
     e.preventDefault(); const foto=pf.get()[0]||null; const veic=isVeic({categoria:f.categoria.value});
     const dono = f.dono.value.trim();
     const obj={...m, id:m.id||('m-'+uid()), dono, situacao:f.situacao.value, nome:f.nome.value.trim(), categoria:f.categoria.value, tipo:f.tipo.value.trim(), descricao:f.descricao.value.trim(),
-      ano:f.ano.value.trim(), serie:veic?(m.serie||''):f.serie.value.trim(), placa:veic?f.placa.value.trim().toUpperCase():(m.placa||''), chassi:veic?f.chassi.value.trim().toUpperCase():(m.chassi||''),
+      ano:f.ano.value.trim(), serie:veic?(m.serie||''):f.serie.value.trim(), placa:veic?f.placa.value.trim().toUpperCase():(m.placa||''), chassi:veic?f.chassi.value.trim().toUpperCase():(m.chassi||''), renavam:veic?f.renavam.value.trim():(m.renavam||''),
       medidor:f.medidor.value, leituraAtual:parseLeitura(f.leituraAtual.value), foto,
       docs:docs.filter(d=>d.nome.trim()).map(d=>({...d, nome:d.nome.trim()})),
       ordem: m.ordem ?? (Math.max(-1,...maquinas.map(x=>x.ordem??0))+1)};
@@ -1515,15 +1518,21 @@ async function exportar(){
 async function importar(file){
   let data; try{ data=JSON.parse(await file.text()); }catch(e){ alert('Arquivo inválido.'); return; }
   if(data.app!=='controle-frota'){ alert('Este arquivo não é um backup do Controle de Frota.'); return; }
-  if(!confirm(`Importar ${data.maquinas?.length||0} equipamentos e ${data.revisoes?.length||0} registros (OS/revisões)?\nRegistros com o mesmo ID serão substituídos; os demais são mantidos.`)) return;
+  const nuvem = !!(window.Cloud && Cloud.isEnabled && Cloud.isEnabled() && Cloud.getUser && Cloud.getUser());
+  const temCusto = (data.revisoes||[]).some(r=>r.custo!=null||r.maoObra!=null);
+  if(nuvem && temCusto && !valoresLiberados()){
+    alert('Este arquivo tem custos. Antes de importar, toque em "Mostrar valores" e digite o PIN, para os valores irem junto para a nuvem.'); return; }
+  if(!confirm(`Importar ${data.maquinas?.length||0} equipamentos e ${data.revisoes?.length||0} registros (OS/revisões/recibos)?\nRegistros com o mesmo ID serão substituídos; os demais são mantidos.`)) return;
+  toast('Importando…',8000);
   const dec=async v=> (typeof v==='string' && v.startsWith('data:')) ? await dataURLToBlob(v) : v;
-  for(const m of data.maquinas||[]) await put('maquinas',{...m, foto:await dec(m.foto)});
+  for(const m of data.maquinas||[]) await saveRecord('maquinas',{...m, foto:await dec(m.foto)});
   let maxOS=(await getOne('meta','osSeq'))?.v||0;
-  for(const r of data.revisoes||[]){ const o={...r, fotosMaquina:await Promise.all((r.fotosMaquina||[]).map(dec))}; for(const k of BLOB_FIELDS) o[k]=await dec(r[k]); await put('revisoes',o); if(o.tipo==='os') maxOS=Math.max(maxOS,o.numero||0); }
+  for(const r of data.revisoes||[]){ const o={...r, fotosMaquina:await Promise.all((r.fotosMaquina||[]).map(dec))}; for(const k of BLOB_FIELDS) o[k]=await dec(r[k]); await saveRecord('revisoes',o); if(o.tipo==='os') maxOS=Math.max(maxOS,o.numero||0); }
   await put('meta',{k:'osSeq',v:Math.max(maxOS,data.osSeq||0)});
   await put('meta',{k:'seeded',v:true});
   await migrar();
-  fechar(); toast('Backup importado ✔'); await loadMaquinas(); await calcAlertas(); selecionar(atual && (atual.startsWith('__')||maquinas.some(x=>x.id===atual))?atual:'__home');
+  if(nuvem) try{ await Cloud.syncNow(); }catch(_){}
+  fechar(); toast('Importado ✔'); await loadMaquinas(); await calcAlertas(); selecionar(atual && (atual.startsWith('__')||maquinas.some(x=>x.id===atual))?atual:'__home');
 }
 let deferredPrompt=null;
 window.addEventListener('beforeinstallprompt',e=>{ e.preventDefault(); deferredPrompt=e; });
