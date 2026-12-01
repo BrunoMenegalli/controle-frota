@@ -54,6 +54,12 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 - **Assistente:** lança e corrige equipamentos, documentos, revisões, OS, recibos, compras e saídas. Não vê custos, não finaliza OS, não altera OS finalizada e não exclui nada.
 - Regras no banco em `supabase/papel-assistente.sql` (já aplicado). Em **Gerenciar acessos** dá para liberar como Membro ou Assistente.
 
+## v3.2.0 — Assistente vê total acumulado, OS fechadas e documentos
+- Assistente vê o **Total gasto** acumulado de cada equipamento (só a soma; preços de peças e mão de obra continuam ocultos). Vem da função `frota_totais_por_maquina()` no servidor.
+- Assistente consulta OS finalizadas sem poder alterar ou excluir.
+- Aba 📁 Arquivos: o assistente vê garantias, documentos e "outros" (pasta `doc/arq/`). Comprovantes, notas, recibos e orçamentos continuam só do administrador (`nf/arq/`).
+- Nova categoria de arquivo: **Garantia / certificado**.
+
 ## v3.1.0 — Assinatura por PIN
 - Finalizar OS: **🔐 Assinar com PIN** (o PIN é conferido no servidor). Gera o carimbo "ASSINADO DIGITALMENTE — Bruno Menegalli", com data, hora e código de verificação, que sai na tela e no PDF.
 - A assinatura à mão continua disponível.

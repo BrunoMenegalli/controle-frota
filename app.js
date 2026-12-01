@@ -465,7 +465,8 @@ async function abrirArquivo(ref, nomeArq, tipoArq, titulo, base, onRemover){
   };
   if(onRemover) $('#bAnxRm',body).onclick=async()=>{ if(!confirm('Remover este arquivo do equipamento?')) return; await onRemover(); };
 }
-const CAT_ARQ=['Comprovante de pagamento','Nota fiscal / cupom','Recibo','Orçamento / laudo','Documento do veículo','Outro'];
+const CAT_ARQ=['Comprovante de pagamento','Nota fiscal / cupom','Recibo','Orçamento / laudo','Garantia / certificado','Documento do veículo','Outro'];
+const CAT_FIN=['Comprovante de pagamento','Nota fiscal / cupom','Recibo','Orçamento / laudo'];
 function arquivosDe(m, regs){
   const out=[];
   (m.arquivos||[]).forEach(a=>out.push({src:'arq', id:a.id, titulo:a.desc||a.categoria||'Arquivo', cat:a.categoria||'Outro', data:a.data||'', ref:a.ref, nome:a.nome, tipo:a.tipo, revisaoId:a.revisaoId}));
@@ -483,7 +484,7 @@ function formArquivo(m, regs){
       <label class="f"><span>Vincular a (opcional)</span><select class="in" name="rev"><option value="">— nenhum —</option>${oss.map(r=>`<option value="${esc(r.id)}">${r.tipo==='os'?'OS '+pad4(r.numero):r.tipo==='recibo'?'Recibo '+pad4(r.numero):'Revisão'} · ${dataBR(r.data)}</option>`).join('')}</select></label>
       <label class="f"><span>Arquivo(s) — PDF ou foto, até 10 MB cada</span><input class="in" type="file" name="arq" accept="application/pdf,image/*" multiple required></label>
       <button class="btn pri" type="submit">💾 Salvar arquivo</button>
-      <p class="note">Fica guardado no equipamento para consulta e reimpressão. Só o administrador vê esta aba.</p>
+      <p class="note">Fica guardado no equipamento para consulta e reimpressão. Comprovantes, notas, recibos e orçamentos: só o administrador vê. Garantias, documentos e outros: o assistente também vê (sem alterar).</p>
     </form>`);
   $('#fArq',body).onsubmit=async e=>{
     e.preventDefault(); const f=e.target; const fls=[...f.arq.files]; if(!fls.length) return;
@@ -535,7 +536,10 @@ async function renderMaquina(m){
   const veic = isVeic(m);
   const docs = (m.docs||[]).map(d=>({d, s:statusDoc(d,m,leit)}));
   const nOS = regs.filter(r=>r.tipo==='os').length, nRec = regs.filter(r=>r.tipo==='recibo').length;
-  const arqs = souAdmin() ? arquivosDe(m, regs) : [];
+  const verArq = souAdmin() || podeLancar();
+  const arqs = verArq ? arquivosDe(m, regs).filter(a=>souAdmin() || !CAT_FIN.includes(a.cat)) : [];
+  let totalAcum=null;
+  if(!valoresLiberados() && podeLancar() && window.Cloud && Cloud.isEnabled && Cloud.isEnabled() && Cloud.totaisPorMaquina){ try{ const t=await Cloud.totaisPorMaquina(); totalAcum = t[m.id] ?? 0; }catch(_){} }
   main.innerHTML = `
     <section class="hero">${m.foto?`<img ${imgAttr(m.foto)} alt="${esc(m.nome)}">`:''}
       ${podeLancar()?`<button class="icon-btn edit" id="bEditM" aria-label="Editar equipamento">✎</button>`:''}
@@ -544,7 +548,7 @@ async function renderMaquina(m){
     <div class="wrap">
       <p class="desc">${esc(m.descricao||'')}</p>
       <div class="stats">
-        <div class="stat"><small>Total gasto</small><b>${brlVis(total)}</b></div>
+        <div class="stat"><small>Total gasto</small><b>${valoresLiberados()?brl(total):(totalAcum!=null?brl(totalAcum):'R$ ****')}</b></div>
         <div class="stat"><small>OS / revisões</small><b>${regs.length}</b></div>
         <div class="stat"><small>${medidorNome(m)} atual</small><b>${leit!=null?num(leit)+' '+unidade(m):'—'}</b></div>
       </div>
@@ -562,19 +566,19 @@ async function renderMaquina(m){
       </dl>
       <h3 class="sec">${isFab(m)?'Manutenções programadas':'Documentos e vencimentos'}</h3>
       <div class="docs">${docs.length?docs.map(({d,s})=>`<div class="doc ${s.st}"><div><b>${esc(d.nome)}</b><small>${esc(s.det)}</small>${d.anexo?`<button type="button" class="chip mt8" data-anexo="${esc(d.id)}">📎 ${esc(d.anexoNome||'Ver anexo')}</button>`:''}</div>${pill(s)}</div>`).join(''):`<div class="empty">Nenhum item. Toque em ✎ para adicionar.</div>`}</div>
-      ${souAdmin()?`<h3 class="sec">📁 Arquivos e comprovantes <button class="lnk" id="bArqAdd">＋ adicionar</button></h3>
+      ${verArq?`<h3 class="sec">📁 Arquivos${souAdmin()?' e comprovantes <button class="lnk" id="bArqAdd">＋ adicionar</button>':''}</h3>
       <div class="list" id="arqs">${arqs.length?arqs.map((a,i)=>`<button class="item" data-arq="${i}"><div class="th th-os">${/pdf/.test(a.tipo||'')?'📄':'🖼️'}</div>
-        <div class="meta"><b>${esc(a.titulo)}</b><span>${esc(a.cat)}${a.data?' · '+dataBR(a.data):''}${a.revisaoId&&a.src==='arq'?' · vinculado':''}</span></div></button>`).join(''):`<div class="empty">Nenhum arquivo. Toque em <b>＋ adicionar</b> para guardar comprovantes, notas e recibos.</div>`}</div>`:''}
+        <div class="meta"><b>${esc(a.titulo)}</b><span>${esc(a.cat)}${a.data?' · '+dataBR(a.data):''}${a.revisaoId&&a.src==='arq'?' · vinculado':''}</span></div></button>`).join(''):`<div class="empty">${souAdmin()?'Nenhum arquivo. Toque em <b>＋ adicionar</b> para guardar comprovantes, notas e recibos.':'Nenhum arquivo.'}</div>`}</div>`:''}
       <h3 class="sec">Histórico ${nOS?`· ${nOS} OS`:''}${nRec?` · ${nRec} recibo${nRec>1?'s':''}`:''}</h3>
       <div class="list" id="hist">${regs.length?regs.map(r=>itemRev(m,r)).join(''):`<div class="empty">Nenhum registro ainda.<br>Toque em <b>Nova Ordem de Serviço</b> para começar.</div>`}</div>
       ${m.credito?`<p class="credit-line">Foto: ${esc(m.credito.autor)} — ${esc(m.credito.licenca)}${m.credito.obs?' · '+esc(m.credito.obs):''}</p>`:''}
     </div>`;
   main.querySelectorAll('[data-anexo]').forEach(b=>b.onclick=()=>{ const d=(m.docs||[]).find(x=>x.id===b.dataset.anexo); if(d) abrirAnexo(m,d); });
-  if(souAdmin()){
-    $('#bArqAdd').onclick=()=>formArquivo(m, regs);
+  if(verArq){
+    if(souAdmin()) $('#bArqAdd').onclick=()=>formArquivo(m, regs);
     main.querySelectorAll('[data-arq]').forEach(b=>b.onclick=()=>{ const a=arqs[+b.dataset.arq]; if(!a) return;
       abrirArquivo(a.ref, a.nome, a.tipo, a.titulo+' — '+m.nome, `${a.cat}-${m.nome}-${a.data||''}`,
-        a.src==='arq' ? async()=>{ const atual=await getOne('maquinas',m.id)||m; await saveRecord('maquinas',{...atual, arquivos:(atual.arquivos||[]).filter(x=>x.id!==a.id)}); fechar(); toast('Arquivo removido'); await loadMaquinas(); selecionar(m.id); } : null); });
+        a.src==='arq' && souAdmin() ? async()=>{ const atual=await getOne('maquinas',m.id)||m; await saveRecord('maquinas',{...atual, arquivos:(atual.arquivos||[]).filter(x=>x.id!==a.id)}); fechar(); toast('Arquivo removido'); await loadMaquinas(); selecionar(m.id); } : null); });
   }
   $('#bOS').onclick=()=>formOS(m);
   if(podeLancar()){ $('#bNova').onclick=()=>formRevisao(m); $('#bRecibo').onclick=()=>formRecibo(m); $('#bEditM').onclick=()=>formMaquina(m); $('#bEdD').onclick=()=>formMaquina(m); }

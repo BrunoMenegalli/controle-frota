@@ -130,8 +130,10 @@ window.Cloud = (() => {
           if (a && a.ref && typeof a.ref !== 'string') {
             const t = a.ref.type || a.tipo || 'application/pdf';
             const ext = t.includes('pdf') ? 'pdf' : t.includes('png') ? 'png' : t.includes('webp') ? 'webp' : 'jpg';
-            // pasta nf/: só o administrador lê (regra do armazenamento)
-            arr.push({ ...a, tipo: t, ref: await uploadBlob(a.ref, `nf/arq/${out.id}/${a.id}-${stamp}.${ext}`) });
+            // financeiros na pasta nf/ (só o administrador lê); garantia/documentos em doc/ (equipe lê)
+            const fin = ['Comprovante de pagamento', 'Nota fiscal / cupom', 'Recibo', 'Orçamento / laudo'].includes(a.categoria);
+            const pasta = fin ? `nf/arq/${out.id}` : `doc/arq/${out.id}`;
+            arr.push({ ...a, tipo: t, ref: await uploadBlob(a.ref, `${pasta}/${a.id}-${stamp}.${ext}`) });
           } else arr.push(a);
         }
         out.arquivos = arr;
@@ -616,6 +618,17 @@ window.Cloud = (() => {
   }
   function isAdmin() { return !!(profile && profile.role === 'admin' && profile.ativo); }
   function papel() { return profile && profile.ativo ? profile.role : null; }
+  let totaisCache = null, totaisEm = 0;
+  async function totaisPorMaquina(force) {
+    if (!sb || !session) return {};
+    if (!force && totaisCache && Date.now() - totaisEm < 60000) return totaisCache;
+    const { data, error } = await sb.rpc('frota_totais_por_maquina');
+    if (error) return totaisCache || {};
+    const map = {};
+    for (const r of data || []) map[r.maquina_id] = Number(r.total) || 0;
+    totaisCache = map; totaisEm = Date.now();
+    return map;
+  }
   function nomeUsuario() { return (profile && profile.nome) || (session && session.user && session.user.user_metadata && session.user.user_metadata.nome) || ''; }
   function valoresLiberados() { return isAdmin() && !!unlockToken && Date.now() < unlockExp; }
 
@@ -792,6 +805,7 @@ window.Cloud = (() => {
     definirPin,
     unlockValores,
     nomeUsuario,
+    totaisPorMaquina,
     lockValores,
     loadFinance,
     papel,
