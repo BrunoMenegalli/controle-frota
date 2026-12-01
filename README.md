@@ -54,6 +54,10 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 - **Assistente:** lança e corrige equipamentos, documentos, revisões, OS, recibos, compras e saídas. Não vê custos, não finaliza OS, não altera OS finalizada e não exclui nada.
 - Regras no banco em `supabase/papel-assistente.sql` (já aplicado). Em **Gerenciar acessos** dá para liberar como Membro ou Assistente.
 
+## v3.6.2 — Aviso de vencimento com 30 dias
+
+Itens com data passam a aparecer como "Vence em breve" 30 dias antes (eram 15).
+
 ## v3.6.1 — Observação do documento visível
 
 Nos itens de *Documentos e vencimentos* que têm data, a observação (número, limites, restrições) passa a aparecer abaixo do prazo; se for longa, em "ver detalhes".

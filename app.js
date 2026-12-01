@@ -1,6 +1,6 @@
 'use strict';
 /* BM Sistemas — Controle de Frota — PWA offline. Dados ficam no aparelho (IndexedDB). */
-const APP_VERSION = '3.6.1';
+const APP_VERSION = '3.6.2';
 const MAX_PX = 1280, JPEG_Q = 0.8;
 
 /* Categorias: definem campos (série x chassi/placa), itens de vencimento e checklist da OS */
@@ -277,6 +277,7 @@ function leituraAtual(m, regs){
   return v;
 }
 /* Observação do item: quando há data, o status mostra só o prazo; a observação (nº, limites, restrições) aparece logo abaixo. */
+const AVISO_DIAS = 30;   // "Vence em breve": quantos dias antes do vencimento o item entra nos alertas
 function obsDoc(d, s){
   const o=(d.obs||'').trim(); if(!o || (s.det||'').includes(o)) return '';
   return o.length<=120 ? `<small>${esc(o)}</small>` : `<details class="mt8"><summary style="cursor:pointer;font-size:12.5px;color:var(--mut)">ver detalhes</summary><small style="white-space:pre-wrap">${esc(o)}</small></details>`;
@@ -288,7 +289,7 @@ function statusDoc(d, m, leit){
   let st=null; const det=[];
   if(d.vence){
     const dias=Math.round((new Date(d.vence+'T00:00')-new Date(hoje()+'T00:00'))/864e5);
-    st=pior(st, dias<0?'venc':dias<=15?'prox':'ok');
+    st=pior(st, dias<0?'venc':dias<=AVISO_DIAS?'prox':'ok');
     det.push(dias<0?`venceu em ${dataBR(d.vence)} (há ${-dias} dia${-dias>1?'s':''})` : dias===0?'vence hoje' : `vence em ${dataBR(d.vence)} (${dias} dia${dias>1?'s':''})`);
   }
   if(d.prox!=null && d.prox!==''){
