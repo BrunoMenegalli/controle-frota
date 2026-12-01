@@ -1,6 +1,6 @@
 'use strict';
 /* BM Sistemas — Controle de Frota — PWA offline. Dados ficam no aparelho (IndexedDB). */
-const APP_VERSION = '3.5.1';
+const APP_VERSION = '3.6.0';
 const MAX_PX = 1280, JPEG_Q = 0.8;
 
 /* Categorias: definem campos (série x chassi/placa), itens de vencimento e checklist da OS */
@@ -38,6 +38,11 @@ const isVeic = (m)=> (CATS[m.categoria]||{}).grupo==='veiculo';
 const DONOS = [];
 const donosCadastrados = ()=> [...new Set(maquinas.map(donoDe).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
 const SITUACOES = {ativo:'Ativo', parado:'Parado', vendido:'Vendido'};
+/* Ficha técnica: o que consta no documento do equipamento (CRLV, AET, certificados). Só aparece o que estiver preenchido. */
+const FICHA = [['marcaModelo','Marca / modelo no documento'],['especie','Espécie / tipo'],['carroceria','Carroceria'],['tracao','Tração'],['cor','Cor'],['combustivel','Combustível'],
+  ['potencia','Potência / cilindrada'],['motor','Nº do motor'],['eixos','Eixos'],['pneus','Pneus'],['lotacao','Lotação'],['capacidade','Capacidade de carga'],['pbt','PBT'],['cmt','CMT'],['tara','Tara'],
+  ['uso','Categoria (uso)'],['municipio','Município / UF'],['placaAnterior','Placa anterior'],['obsDoc','Observações do documento']];
+const fichaDe = (m)=> FICHA.filter(([k])=> m && m.ficha && String(m.ficha[k]??'').trim()).map(([k,r])=>[r, String(m.ficha[k]).trim()]);
 const donoDe = (m)=> (m.dono||'').trim();
 const situacaoDe = (m)=> SITUACOES[m.situacao] ? m.situacao : 'ativo';
 let filtroDono = localStorage.getItem('frota.filtroDono') || '';
@@ -584,6 +589,7 @@ async function renderMaquina(m){
         <div><dt>Ano</dt><dd>${esc(m.ano||'—')}</dd></div>
         ${veic?`<div><dt>Placa</dt><dd>${esc(m.placa||'—')}</dd></div><div><dt>Renavam</dt><dd>${esc(m.renavam||'—')}</dd></div><div><dt>Chassi</dt><dd>${esc(m.chassi||'—')}</dd></div>`
               :`<div><dt>Nº de série</dt><dd>${esc(m.serie||'—')}</dd></div>`}
+        ${fichaDe(m).map(([r,v])=>`<div><dt>${esc(r)}</dt><dd>${esc(v)}</dd></div>`).join('')}
       </dl>
       <h3 class="sec">${isFab(m)?'Manutenções programadas':'Documentos e vencimentos'}</h3>
       <div class="docs">${docs.length?docs.map(({d,s})=>`<div class="doc ${s.st}"><div><b>${esc(d.nome)}</b><small>${esc(s.det)}</small>${d.anexo?`<button type="button" class="chip mt8" data-anexo="${esc(d.id)}">📎 ${esc(d.anexoNome||'Ver anexo')}</button>`:''}</div>${pill(s)}</div>`).join(''):`<div class="empty">Nenhum item. Toque em ✎ para adicionar.</div>`}</div>
@@ -1375,6 +1381,9 @@ function formMaquina(m, preset){
       <label class="f only-veic"><span>Renavam</span><input class="in" name="renavam" inputmode="numeric" placeholder="Nº do Renavam" value="${esc(m.renavam||'')}"></label>
       <label class="f only-veic"><span>Chassi</span><input class="in" name="chassi" placeholder="Nº do chassi" value="${esc(m.chassi||'')}" style="text-transform:uppercase"></label>
       <label class="f"><span>Descrição</span><textarea class="in" name="descricao" rows="2" placeholder="Cor, observações…">${esc(m.descricao||'')}</textarea></label>
+      <details class="f"><summary style="cursor:pointer;font-weight:600;padding:6px 0">Ficha técnica (dados do documento)${fichaDe(m).length?` · ${fichaDe(m).length} preenchidos`:''}</summary>
+        <div class="grid2">${FICHA.map(([k,r])=>`<label class="f"><span>${esc(r)}</span><input class="in" name="ficha_${k}" value="${esc((m.ficha&&m.ficha[k])||'')}"></label>`).join('')}</div>
+      </details>
       <div class="grid2">
         <label class="f"><span>Controle por</span><select class="in" name="medidor"><option value="h" ${m.medidor!=='km'?'selected':''}>Horímetro (h)</option><option value="km" ${m.medidor==='km'?'selected':''}>Hodômetro (km)</option></select></label>
         <label class="f"><span>Leitura atual</span><input class="in" name="leituraAtual" inputmode="decimal" placeholder="opcional" value="${esc(fmtNum(m.leituraAtual))}"></label>
@@ -1419,7 +1428,8 @@ function formMaquina(m, preset){
   f.onsubmit=async e=>{
     e.preventDefault(); const foto=pf.get()[0]||null; const veic=isVeic({categoria:f.categoria.value});
     const dono = f.dono.value.trim();
-    const obj={...m, id:m.id||('m-'+uid()), dono, situacao:f.situacao.value, nome:f.nome.value.trim(), categoria:f.categoria.value, tipo:f.tipo.value.trim(), descricao:f.descricao.value.trim(),
+    const ficha={}; FICHA.forEach(([k])=>{ const v=(f['ficha_'+k]?.value||'').trim(); if(v) ficha[k]=v; });
+    const obj={...m, id:m.id||('m-'+uid()), dono, ficha, situacao:f.situacao.value, nome:f.nome.value.trim(), categoria:f.categoria.value, tipo:f.tipo.value.trim(), descricao:f.descricao.value.trim(),
       ano:f.ano.value.trim(), serie:veic?(m.serie||''):f.serie.value.trim(), placa:veic?f.placa.value.trim().toUpperCase():(m.placa||''), chassi:veic?f.chassi.value.trim().toUpperCase():(m.chassi||''), renavam:veic?f.renavam.value.trim():(m.renavam||''),
       medidor:f.medidor.value, leituraAtual:parseLeitura(f.leituraAtual.value), foto,
       docs:docs.filter(d=>d.nome.trim()).map(d=>({...d, nome:d.nome.trim()})),

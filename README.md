@@ -54,6 +54,11 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 - **Assistente:** lança e corrige equipamentos, documentos, revisões, OS, recibos, compras e saídas. Não vê custos, não finaliza OS, não altera OS finalizada e não exclui nada.
 - Regras no banco em `supabase/papel-assistente.sql` (já aplicado). Em **Gerenciar acessos** dá para liberar como Membro ou Assistente.
 
+## v3.6.0 — Ficha técnica do documento
+
+- Cada equipamento ganha uma **ficha técnica** com o que consta no documento (cor, combustível, potência, nº do motor, eixos, pneus, capacidade, PBT, CMT, tara, uso, município, placa anterior). Aparece em *Dados do equipamento* e pode ser editada no formulário.
+- Correção: logo depois de abrir o app, a tela do equipamento podia aparecer sem os botões do administrador até trocar de aba. O perfil não fica mais vazio enquanto é recarregado.
+
 ## v3.5.1 — Nome da prancha conforme o documento
 
 O equipamento padrão passa a se chamar **Prancha Pastre** (marca que consta no documento), inclusive no crédito da foto.

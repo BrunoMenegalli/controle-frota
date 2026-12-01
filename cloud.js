@@ -564,9 +564,9 @@ window.Cloud = (() => {
         setStatus('auth', 'Entrar');
       }
       Promise.resolve().then(async () => {
-        if (session && !recovering) await loadProfile();
+        const mudou = (session && !recovering) ? await loadProfile() : false;
         if (!recovering && prev !== !!session) api.onAuthChanged?.(session);
-        else if (!recovering) { try { api.onStatus?.(); } catch (_) {} }
+        else if (!recovering) { try { api.onStatus?.(); if (mudou) await api.onSyncApplied?.(); } catch (_) {} }
       });
     });
     const consumed = await consumeAuthRedirect(urlAuth);
@@ -601,20 +601,26 @@ window.Cloud = (() => {
   let unlockToken = null, unlockTimer = null, unlockExp = 0;
   const financeMap = new Map();
 
+  // Devolve true quando o perfil mudou. Enquanto a consulta está em andamento o perfil anterior continua valendo
+  // (antes ele ficava vazio por um instante e a tela era desenhada como se a pessoa não fosse da equipe).
   async function loadProfile() {
-    profile = null;
-    if (!sb || !session || !session.user) return;
+    if (!sb || !session || !session.user) { const tinha = !!profile; profile = null; return tinha; }
     const em = session.user.email || '';
     const key = 'frota.perfil.' + em.toLowerCase();
+    if (profile && String(profile.email || '').toLowerCase() !== em.toLowerCase()) profile = null;   // outra conta: não herda
+    const antes = JSON.stringify(profile);
+    let novo = null;
     try {
       const { data, error } = await sb.from('frota_membros').select('email,nome,role,ativo').ilike('email', em).maybeSingle();
       if (error) throw error;
-      profile = data || null;
-      try { localStorage.setItem(key, JSON.stringify(profile)); } catch (_) {}
+      novo = data || null;
+      try { localStorage.setItem(key, JSON.stringify(novo)); } catch (_) {}
     } catch (e) {
       // offline: usa o último perfil conhecido só para a tela (o banco continua aplicando as regras)
-      try { profile = JSON.parse(localStorage.getItem(key) || 'null'); } catch (_) { profile = null; }
+      try { novo = JSON.parse(localStorage.getItem(key) || 'null'); } catch (_) { novo = null; }
     }
+    profile = novo;
+    return JSON.stringify(novo) !== antes;
   }
   function isAdmin() { return !!(profile && profile.role === 'admin' && profile.ativo); }
   function papel() { return profile && profile.ativo ? profile.role : null; }
