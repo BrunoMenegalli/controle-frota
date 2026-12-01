@@ -1,6 +1,6 @@
 -- BM Sistemas — Controle de Frota v2.4 — Permissões
--- Rodar UMA vez no Supabase: painel → SQL Editor → colar tudo → Run.
--- Pode rodar de novo sem problema (recria as políticas).
+-- Já aplicado no projeto bm-sistemas em 01/12/2026 (migração permissoes_v2_4_somente_admin_altera).
+-- Só é preciso rodar de novo num projeto novo: painel → SQL Editor → colar tudo → Run.
 --
 -- Regra:
 --   • Administrador: cria, altera, exclui e aprova tudo.
@@ -48,7 +48,12 @@ create policy "revisoes admin altera" on public.frota_revisoes
 create policy "revisoes admin exclui" on public.frota_revisoes
   for delete to authenticated using (public.is_frota_admin());
 
--- Fotos e assinaturas: membro envia, só o admin apaga
+-- Fotos e assinaturas: membro envia arquivo novo; só o administrador sobrescreve ou apaga
 drop policy if exists "frota media delete" on storage.objects;
 create policy "frota media delete" on storage.objects
   for delete to authenticated using (bucket_id = 'frota-media' and public.is_frota_admin());
+drop policy if exists "frota media update" on storage.objects;
+create policy "frota media update" on storage.objects
+  for update to authenticated
+  using (bucket_id = 'frota-media' and public.is_frota_admin())
+  with check (bucket_id = 'frota-media' and public.is_frota_admin());

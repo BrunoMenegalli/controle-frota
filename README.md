@@ -37,7 +37,7 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 - **Administrador:** cria, altera, exclui, importa e aprova tudo.
 - **Membros:** veem tudo e só **criam OS nova**. Depois de lançada, a OS fica "Aguardando aprovação" e só o administrador altera.
 - A OS só fica **Finalizada** quando o administrador toca em **✍️ Assinar e finalizar OS** e assina. A assinatura e a data saem no PDF.
-- A regra vale no banco (Supabase), não só na tela: rode uma vez `supabase/permissoes-v2.4.sql` no SQL Editor do Supabase. Se um aparelho tentar gravar algo sem permissão, a alteração é descartada e o registro volta ao que está na nuvem.
+- A regra vale no banco (Supabase), não só na tela (`supabase/permissoes-v2.4.sql`, já aplicado no projeto). Membros enviam fotos novas, mas não sobrescrevem nem apagam arquivos. Se um aparelho tentar gravar algo sem permissão, a alteração é descartada e o registro volta ao que está na nuvem.
 
 ## Almoxarifado (v2.5)
 

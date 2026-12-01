@@ -91,9 +91,10 @@ window.Cloud = (() => {
   }
 
   async function uploadBlob(blob, path) {
+    // Sempre arquivo novo (o caminho leva um carimbo de hora): membros só podem enviar, nunca sobrescrever.
     const { error } = await sb.storage.from(cfg().bucket || 'frota-media').upload(path, blob, {
       contentType: blob.type || 'image/jpeg',
-      upsert: true,
+      upsert: false,
     });
     if (error) throw error;
     const ref = 'storage:' + path;

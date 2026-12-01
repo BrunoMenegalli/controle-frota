@@ -1,6 +1,6 @@
 'use strict';
 /* BM Sistemas — Controle de Frota — PWA offline. Dados ficam no aparelho (IndexedDB). */
-const APP_VERSION = '2.5.0';
+const APP_VERSION = '2.5.1';
 const MAX_PX = 1280, JPEG_Q = 0.8;
 
 /* Categorias: definem campos (série x chassi/placa), itens de vencimento e checklist da OS */
@@ -1609,7 +1609,7 @@ async function importar(file){
   await put('meta',{k:'osSeq',v:Math.max(maxOS,data.osSeq||0)});
   await put('meta',{k:'seeded',v:true});
   await migrar();
-  if(nuvem) try{ await Cloud.syncNow(); }catch(_){}
+  if(nuvem) try{ await Cloud.syncNow(); await Cloud.syncNow(); }catch(_){}  // 2ª rodada envia o que entrou na fila durante a 1ª
   fechar(); toast('Importado ✔'); await loadMaquinas(); await calcAlertas(); selecionar(atual && (atual.startsWith('__')||maquinas.some(x=>x.id===atual))?atual:'__home');
 }
 let deferredPrompt=null;
