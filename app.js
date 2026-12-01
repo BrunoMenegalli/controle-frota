@@ -546,7 +546,7 @@ function renderAlertas(){
   const podeNotif = ('Notification' in window) && Notification.permission==='default';
   main.innerHTML=`<div class="wrap">
     <h2 class="ttl">⚠️ Alertas de vencimento</h2>
-    <p class="note">Avisa o que está vencido e o que vence em até <b>15 dias</b>, <b>50 h</b> ou <b>1.000 km</b>. Os prazos de cada equipamento são preenchidos no <b>✎</b> dele.</p>
+    <p class="note">Avisa o que está vencido e o que vence em até <b>${AVISO_DIAS} dias</b>, <b>50 h</b> ou <b>1.000 km</b>. Os prazos de cada equipamento são preenchidos no <b>✎</b> dele.</p>
     ${podeNotif?`<button class="btn ghost" id="bNotif">🔔 Ativar notificação ao abrir o app</button>`:''}
     ${('Notification' in window) && Notification.permission==='denied'?`<p class="note">Notificações bloqueadas neste navegador — os alertas aparecem numa faixa ao abrir o app.</p>`:''}
     <h3 class="sec">Vencidos (${venc.length})</h3>
