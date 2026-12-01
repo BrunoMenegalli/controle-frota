@@ -1,6 +1,6 @@
 'use strict';
 /* BM Sistemas — Controle de Frota — PWA offline. Dados ficam no aparelho (IndexedDB). */
-const APP_VERSION = '3.8.1';
+const APP_VERSION = '3.8.2';
 const MAX_PX = 1280, JPEG_Q = 0.8;
 
 /* Categorias: definem campos (série x chassi/placa), itens de vencimento e checklist da OS */
@@ -572,7 +572,7 @@ async function renderMaquina(m){
   const arqs = verArq ? arquivosDe(m, regs).filter(a=>souAdmin() || !CAT_FIN.includes(a.cat)) : [];
   let totalAcum=null;
   if(!valoresLiberados() && podeLancar() && window.Cloud && Cloud.isEnabled && Cloud.isEnabled() && Cloud.totaisPorMaquina){ try{ const t=await Cloud.totaisPorMaquina(); totalAcum = t[m.id] ?? 0; }catch(_){} }
-  main.innerHTML = `
+  main.innerHTML = `<div class="eq"><div class="eq-a">
     <section class="hero">${m.foto?`<img ${imgAttr(m.foto)} alt="${esc(m.nome)}">`:''}
       ${podeLancar()?`<button class="icon-btn edit" id="bEditM" aria-label="Editar equipamento">✎</button>`:''}
       ${m.credito&&m.credito.aprox?`<span class="aprox">📷 foto aproximada</span>`:''}
@@ -599,6 +599,7 @@ async function renderMaquina(m){
               :`<div><dt>Nº de série</dt><dd>${esc(m.serie||'—')}</dd></div>`}
         ${fichaDe(m).map(([r,v])=>`<div><dt>${esc(r)}</dt><dd>${esc(v)}</dd></div>`).join('')}
       </dl>
+      </div></div><div class="eq-b"><div class="wrap">
       <h3 class="sec">${isFab(m)?'Manutenções programadas':'Documentos e vencimentos'}</h3>
       <div class="docs">${docs.length?docs.map(({d,s})=>`<div class="doc ${s.st}"><div><b>${esc(d.nome)}</b><small>${esc(s.det)}</small>${obsDoc(d,s)}${d.anexo?`<button type="button" class="chip mt8" data-anexo="${esc(d.id)}">📎 ${esc(d.anexoNome||'Ver anexo')}</button>`:''}</div>${pill(s)}</div>`).join(''):`<div class="empty">Nenhum item. Toque em ✎ para adicionar.</div>`}</div>
       ${verArq?`<h3 class="sec">📁 Arquivos${souAdmin()?' e comprovantes <button class="lnk" id="bArqAdd">＋ adicionar</button>':''}</h3>
@@ -607,7 +608,7 @@ async function renderMaquina(m){
       <h3 class="sec">Histórico ${nOS?`· ${nOS} OS`:''}${nRec?` · ${nRec} recibo${nRec>1?'s':''}`:''}</h3>
       <div class="list" id="hist">${regs.length?regs.map(r=>itemRev(m,r)).join(''):`<div class="empty">Nenhum registro ainda.<br>Toque em <b>Nova Ordem de Serviço</b> para começar.</div>`}</div>
       ${m.credito?`<p class="credit-line">Foto: ${esc(m.credito.autor)} — ${esc(m.credito.licenca)}${m.credito.obs?' · '+esc(m.credito.obs):''}</p>`:''}
-    </div>`;
+    </div></div></div>`;
   main.querySelectorAll('[data-anexo]').forEach(b=>b.onclick=()=>{ const d=(m.docs||[]).find(x=>x.id===b.dataset.anexo); if(d) abrirAnexo(m,d); });
   if(verArq){
     if(souAdmin()) $('#bArqAdd').onclick=()=>formArquivo(m, regs);
@@ -1861,6 +1862,7 @@ function creditos(){
 
 /* ---------- init ---------- */
 $('#btnMenu').onclick=menu;
+$('#tabs').addEventListener('wheel',e=>{ const t=e.currentTarget; if(getComputedStyle(t).flexDirection!=='row') return; if(Math.abs(e.deltaY)>Math.abs(e.deltaX)){ t.scrollLeft+=e.deltaY; e.preventDefault(); } },{passive:false});
 $('#btnCloud').onclick=()=>{ if(!window.Cloud||!Cloud.isEnabled()) return; if(Cloud.getUser()) Cloud.syncNow(); else formLogin(); };
 $('#btnValores').onclick=()=>{ if(!(window.Cloud&&Cloud.isAdmin&&Cloud.isAdmin())) return; if(valoresLiberados()){ Cloud.lockValores(); toast('Valores ocultos'); } else formDesbloquearValores(); };
 (async()=>{

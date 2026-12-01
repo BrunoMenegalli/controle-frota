@@ -54,6 +54,13 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 - **Assistente:** lança e corrige equipamentos, documentos, revisões, OS, recibos, compras e saídas. Não vê custos, não finaliza OS, não altera OS finalizada e não exclui nada.
 - Regras no banco em `supabase/papel-assistente.sql` (já aplicado). Em **Gerenciar acessos** dá para liberar como Membro ou Assistente.
 
+## v3.8.2 — Layout para computador
+
+- Em janela larga (a partir de 1000 px), as abas viram um **menu lateral** com rolagem vertical, a tela inicial mostra mais equipamentos por linha e a página do equipamento se divide em **duas colunas** (foto, botões e dados à esquerda; documentos, arquivos e histórico à direita).
+- As janelas (formulários, OS, documentos) abrem **centralizadas** e mais largas.
+- Em janela estreita no computador, a rodinha do mouse rola a fila de abas.
+- No celular nada muda.
+
 ## v3.8.1 — Créditos das fotos por equipamento
 
 - **Menu › Sobre e créditos das fotos** passou a listar o crédito de toda foto ilustrativa gravada em um equipamento (autor, licença e link do original), e não só as dos equipamentos padrão.
