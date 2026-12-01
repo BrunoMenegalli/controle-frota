@@ -1,6 +1,6 @@
 'use strict';
 /* BM Sistemas — Controle de Frota — PWA offline. Dados ficam no aparelho (IndexedDB). */
-const APP_VERSION = '3.6.0';
+const APP_VERSION = '3.6.1';
 const MAX_PX = 1280, JPEG_Q = 0.8;
 
 /* Categorias: definem campos (série x chassi/placa), itens de vencimento e checklist da OS */
@@ -275,6 +275,11 @@ function leituraAtual(m, regs){
   let v = (m.leituraAtual!=null && m.leituraAtual!=='') ? Number(m.leituraAtual) : null;
   for(const r of regs||[]) if(r.leitura!=null && (v==null || r.leitura>v)) v=r.leitura;
   return v;
+}
+/* Observação do item: quando há data, o status mostra só o prazo; a observação (nº, limites, restrições) aparece logo abaixo. */
+function obsDoc(d, s){
+  const o=(d.obs||'').trim(); if(!o || (s.det||'').includes(o)) return '';
+  return o.length<=120 ? `<small>${esc(o)}</small>` : `<details class="mt8"><summary style="cursor:pointer;font-size:12.5px;color:var(--mut)">ver detalhes</summary><small style="white-space:pre-wrap">${esc(o)}</small></details>`;
 }
 function statusDoc(d, m, leit){
   if(d.override==='ok') return {st:'ok', txt:'Em dia', det:d.obs||'definido manualmente'};
@@ -592,7 +597,7 @@ async function renderMaquina(m){
         ${fichaDe(m).map(([r,v])=>`<div><dt>${esc(r)}</dt><dd>${esc(v)}</dd></div>`).join('')}
       </dl>
       <h3 class="sec">${isFab(m)?'Manutenções programadas':'Documentos e vencimentos'}</h3>
-      <div class="docs">${docs.length?docs.map(({d,s})=>`<div class="doc ${s.st}"><div><b>${esc(d.nome)}</b><small>${esc(s.det)}</small>${d.anexo?`<button type="button" class="chip mt8" data-anexo="${esc(d.id)}">📎 ${esc(d.anexoNome||'Ver anexo')}</button>`:''}</div>${pill(s)}</div>`).join(''):`<div class="empty">Nenhum item. Toque em ✎ para adicionar.</div>`}</div>
+      <div class="docs">${docs.length?docs.map(({d,s})=>`<div class="doc ${s.st}"><div><b>${esc(d.nome)}</b><small>${esc(s.det)}</small>${obsDoc(d,s)}${d.anexo?`<button type="button" class="chip mt8" data-anexo="${esc(d.id)}">📎 ${esc(d.anexoNome||'Ver anexo')}</button>`:''}</div>${pill(s)}</div>`).join(''):`<div class="empty">Nenhum item. Toque em ✎ para adicionar.</div>`}</div>
       ${verArq?`<h3 class="sec">📁 Arquivos${souAdmin()?' e comprovantes <button class="lnk" id="bArqAdd">＋ adicionar</button>':''}</h3>
       <div class="list" id="arqs">${arqs.length?arqs.map((a,i)=>`<button class="item" data-arq="${i}"><div class="th th-os">${/pdf/.test(a.tipo||'')?'📄':'🖼️'}</div>
         <div class="meta"><b>${esc(a.titulo)}</b><span>${esc(a.cat)}${a.data?' · '+dataBR(a.data):''}${a.revisaoId&&a.src==='arq'?' · vinculado':''}</span></div></button>`).join(''):`<div class="empty">${souAdmin()?'Nenhum arquivo. Toque em <b>＋ adicionar</b> para guardar comprovantes, notas e recibos.':'Nenhum arquivo.'}</div>`}</div>`:''}
