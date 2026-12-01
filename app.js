@@ -10,7 +10,7 @@ const CATS = {
   esteira:{nome:'Trator de esteira', grupo:'maquina'},
   empilhadeira:{nome:'Empilhadeira', grupo:'maquina'},
   pickup:{nome:'Picape / utilitário', grupo:'veiculo'},
-  caminhao:{nome:'Caminhão / cavalo mecânico', grupo:'veiculo'},
+  caminhao:{nome:'Caminhão', grupo:'veiculo'},
   semireboque:{nome:'Semi-reboque / prancha', grupo:'veiculo'},
   outro:{nome:'Outro equipamento', grupo:'maquina'},
   /* Ala de manutenção da fábrica */
