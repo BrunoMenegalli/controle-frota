@@ -54,6 +54,13 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 - **Assistente:** lança e corrige equipamentos, documentos, revisões, OS, recibos, compras e saídas. Não vê custos, não finaliza OS, não altera OS finalizada e não exclui nada.
 - Regras no banco em `supabase/papel-assistente.sql` (já aplicado). Em **Gerenciar acessos** dá para liberar como Membro ou Assistente.
 
+## v3.8.0 — Impressão direta na Zebra (USB)
+
+- Botão **Imprimir na Zebra (USB)** nas etiquetas: no Chrome/Edge do computador, a etiqueta vai direto pelo cabo, sem janela de impressão nem escolha de papel. Na primeira vez o navegador pergunta qual impressora usar.
+- O PDF das etiquetas passou a ter página de **4 × 6 pol**, que é o papel `4.00x6.00"` do driver da Zebra no Mac (o desenho de 100 × 150 mm fica centralizado).
+- **Etiqueta de alinhamento** com réguas em milímetros e ajuste fino (deslocamento e giro de 180°) da impressão direta.
+- Saiu o download de arquivo ZPL.
+
 ## v3.7.1 — Etiquetas: um tamanho só e modo de recortar
 
 - Padrão único de rolo: **100 × 150 mm**. A opção de 50 × 25 mm saiu.

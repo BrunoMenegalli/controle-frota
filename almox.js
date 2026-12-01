@@ -286,7 +286,11 @@ function detalheMov(r){
   if(podeLancar()) $('#mvEdit',body).onclick=async()=>{ const raw=await getOne('revisoes',r.id); compra?formCompra(raw):formSaida(raw); };
 }
 
-/* ---------- etiquetas (Zebra ZD220 · 100 × 150 mm · 203 dpi) ---------- */
+/* ---------- etiquetas (Zebra ZD220 · rolo de 100 × 150 mm · 203 dpi) ----------
+ * Cada etiqueta é desenhada uma vez só, por funções que recebem um "doc" com as chamadas do jsPDF, numa área de 100 × 150 mm.
+ * O mesmo desenho sai de dois jeitos:
+ *  - PDF: página de 4 × 6 pol (o papel 4.00x6.00" que o driver da Zebra oferece), com o desenho centralizado;
+ *  - direto por USB (Chrome/Edge no computador): o desenho vira uma imagem de 800 × 1200 pontos e segue em ZPL, sem janela de impressão. */
 const C128 = ['212222','222122','222221','121223','121322','131222','122213','122312','132212','221213','221312','231212','112232','122132','122231','113222','123122','123221','223211','221132','221231','213212','223112','312131','311222','321122','321221','312212','322112','322211','212123','212321','232121','111323','131123','131321','112313','132113','132311','211313','231113','231311','112133','112331','132131','113123','113321','133121','313121','211331','231131','213113','213311','213131','311123','311321','331121','312113','312311','332111','314111','221411','431111','111224','111422','121124','121421','141122','141221','112214','112412','122114','122411','142112','142211','241211','221114','413111','241112','134111','111242','121142','121241','114212','124112','124211','411212','421112','421211','212141','214121','412121','111143','111341','131141','114113','114311','411113','411311','113141','114131','311141','411131','211412','211214','211232','2331112'];
 /* Code 128 conjunto B: devolve a sequência de larguras (barra, espaço, …) em módulos */
 function code128(txt){
@@ -296,105 +300,45 @@ function code128(txt){
   vals.push(sum%103, 106);
   return vals.map(v=>C128[v]).join('').split('').map(Number);
 }
+/* doc.dpmm só existe na impressão direta: ali barras e quadradinhos ocupam um número inteiro de pontos da impressora */
 function desenhaCode128(doc, txt, x, y, w, h){
-  const ws=code128(txt), tot=ws.reduce((a,b)=>a+b,0), mod=w/tot; let cx=x;
+  const ws=code128(txt), tot=ws.reduce((a,b)=>a+b,0); let mod=w/tot, cx=x;
+  if(doc.dpmm){ const p=Math.max(2,Math.floor(w*doc.dpmm/tot)); mod=p/doc.dpmm; cx=Math.round((x+(w-tot*mod)/2)*doc.dpmm)/doc.dpmm; }
   doc.setFillColor(0,0,0);
   ws.forEach((n,i)=>{ if(i%2===0) doc.rect(cx,y,n*mod,h,'F'); cx+=n*mod; });
 }
 function desenhaQR(doc, txt, x, y, size){
-  const m=QRLib.matrix(txt,'M'), n=m.length, q=4, cell=size/(n+2*q);
+  const m=QRLib.matrix(txt,'M'), n=m.length, q=4; let cell=size/(n+2*q), ox=x, oy=y, folga=0.02;
+  if(doc.dpmm){ const p=Math.max(2,Math.floor(size*doc.dpmm/(n+2*q))), sobra=(size-(n+2*q)*p/doc.dpmm)/2; cell=p/doc.dpmm; folga=0;
+    ox=Math.round((x+sobra)*doc.dpmm)/doc.dpmm; oy=Math.round((y+sobra)*doc.dpmm)/doc.dpmm; }
   doc.setFillColor(0,0,0);
-  for(let i=0;i<n;i++) for(let j=0;j<n;j++) if(m[i][j]) doc.rect(x+(j+q)*cell, y+(i+q)*cell, cell+0.02, cell+0.02, 'F');
+  for(let i=0;i<n;i++) for(let j=0;j<n;j++) if(m[i][j]) doc.rect(ox+(j+q)*cell, oy+(i+q)*cell, cell+folga, cell+folga, 'F');
 }
-async function pdfEtiquetas(lista){
-  const jsPDF=await ensurePDF();
-  const doc=new jsPDF({unit:'mm', format:[100,150], orientation:'portrait', compress:true});
-  let first=true;
-  for(const {it,qtd} of lista){ for(let k=0;k<qtd;k++){
-    if(!first) doc.addPage([100,150],'portrait'); first=false;
-    const W=100, M=5;
-    doc.setTextColor(0,0,0); doc.setFont('helvetica','bold'); doc.setFontSize(30);
-    doc.text(pdfTxt(it.codigo),W/2,17,{align:'center'});
-    doc.setLineWidth(0.4); doc.line(M,21,W-M,21);
-    doc.setFontSize(15); const nl=doc.splitTextToSize(pdfTxt(it.nome),W-2*M).slice(0,3);
-    doc.text(nl,W/2,29,{align:'center',lineHeightFactor:1.15});
-    desenhaQR(doc, it.codigo, (W-62)/2, 44, 62);
-    desenhaCode128(doc, it.codigo, 10, 109, 80, 18);
-    doc.setFont('courier','bold'); doc.setFontSize(13); doc.text(pdfTxt(it.codigo),W/2,132,{align:'center'});
-    doc.setFont('helvetica','normal'); doc.setFontSize(11);
-    const rod=[it.local?'Local: '+it.local:'', 'Unid.: '+(it.unidade||'un')].filter(Boolean).join('   ');
-    doc.text(pdfTxt(rod),W/2,140,{align:'center'});
-    if(it.aplicacao){ doc.setFontSize(9); doc.text(pdfTxt(doc.splitTextToSize('Aplicação: '+it.aplicacao,W-2*M)[0]),W/2,146,{align:'center'}); }
-  } }
-  return doc.output('blob');
-}
-/* ZPL para mandar direto à Zebra (Zebra Setup Utilities, ou no Mac: lp -o raw arquivo.zpl) */
-function zplEtiquetas(lista){
-  const z=(s)=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[\^~\\]/g,' ').replace(/[^\x20-\x7E]/g,'');
-  const out=[];
-  for(const {it,qtd} of lista){
-    const nome=z(it.nome); const l1=nome.slice(0,32), l2=nome.slice(32,64);
-    out.push(`^XA^CI28^PW800^LL1200^LH0,0
-^FO0,50^FB800,1,0,C^A0N,90,90^FD${z(it.codigo)}^FS
-^FO40,160^GB720,3,3^FS
-^FO0,190^FB800,2,10,C^A0N,48,44^FD${l1}${l2?'\\&'+l2:''}^FS
-^FO230,320^BQN,2,10^FDMA,${z(it.codigo)}^FS
-^FO100,870^BY3,3,150^BCN,150,Y,N,N^FD${z(it.codigo)}^FS
-^FO0,1110^FB800,1,0,C^A0N,34,34^FD${z([it.local?'Local: '+it.local:'','Unid.: '+(it.unidade||'un')].filter(Boolean).join('   '))}^FS
-^PQ${qtd||1}
-^XZ`);
-  }
-  return out.join('\n');
-}
-function formEtiquetas(pre){
-  const itens=itensAlmox();
-  if(!itens.length){ toast('Cadastre itens primeiro'); return; }
-  const sel=new Map((pre||[]).map(p=>[p.id,p.qtd||1]));
-  const body=abrir('🏷️ Etiquetas — itens do almoxarifado', `
-    <p class="note">Marque os itens e a quantidade de etiquetas. Cada etiqueta tem <b>QR code</b>, <b>código de barras (Code 128)</b>, código e descrição.</p>
-    <input class="in" id="eBusca" type="search" placeholder="🔍 Filtrar">
-    <div class="list mt8" id="eList"></div>
-    <div class="stack mt8">
-      <button class="btn pri" id="ePdf">🖨️ Gerar PDF para imprimir</button>
-      <button class="btn ghost" id="eZpl">⬇️ Baixar ZPL (envio direto à Zebra)</button>
-    </div>
-    <p class="note">Na hora de imprimir o PDF: escolha a <b>ZDesigner ZD220</b>, papel <b>100 × 150 mm</b> e escala <b>100% / tamanho real</b> (sem "ajustar à página").</p>`);
-  const render=()=>{ const q=$('#eBusca',body).value.trim().toLowerCase();
-    $('#eList',body).innerHTML=itens.filter(i=>!q||rotuloItem(i).toLowerCase().includes(q)).map(i=>`<div class="item etq"><label class="chk"><input type="checkbox" data-id="${esc(i.id)}" ${sel.has(i.id)?'checked':''}> <b>${esc(i.codigo)}</b> ${esc(i.nome)}</label>
-      <input class="in sm" data-q="${esc(i.id)}" inputmode="numeric" value="${sel.get(i.id)||1}" style="width:64px;margin:0"></div>`).join('');
-    $('#eList',body).querySelectorAll('[data-id]').forEach(c=>c.onchange=()=>{ if(c.checked) sel.set(c.dataset.id, Number($(`[data-q="${c.dataset.id}"]`,body).value)||1); else sel.delete(c.dataset.id); });
-    $('#eList',body).querySelectorAll('[data-q]').forEach(c=>c.oninput=()=>{ if(sel.has(c.dataset.q)) sel.set(c.dataset.q, Math.max(1,parseInt(c.value,10)||1)); });
-  };
-  $('#eBusca',body).oninput=render; render();
-  const lista=()=>[...sel.entries()].map(([id,qtd])=>({it:maquinas.find(m=>m.id===id), qtd})).filter(x=>x.it);
-  $('#ePdf',body).onclick=async()=>{
-    const l=lista(); if(!l.length){ toast('Marque pelo menos um item'); return; }
-    toast('Gerando etiquetas…',4000);
-    let blob; try{ blob=await pdfEtiquetas(l); }catch(e){ alert('Não foi possível gerar: '+(e.message||e)); return; }
-    const n=l.reduce((a,x)=>a+x.qtd,0), nome=`etiquetas-${hoje()}.pdf`, url=URL.createObjectURL(blob), file=new File([blob],nome,{type:'application/pdf'});
-    const b2=abrir('Etiquetas prontas', `<div class="block pdf-ok"><b>🏷️ ${n} etiqueta${n>1?'s':''}</b><br><small>100 × 150 mm · uma por página</small></div>
-      <div class="stack"><a class="btn pri" href="${url}" target="_blank" rel="noopener">🖨️ Abrir para imprimir</a>
-      <a class="btn dark" href="${url}" download="${nome}">⬇️ Baixar PDF</a><button class="btn ghost" id="eSh">📤 Compartilhar</button></div>
-      <p class="note">Impressora: <b>ZDesigner ZD220</b> · papel <b>100 × 150 mm</b> · escala <b>100%</b>.</p>`);
-    if(!(navigator.canShare&&navigator.canShare({files:[file]}))) $('#eSh',b2).hidden=true;
-    $('#eSh',b2).onclick=async()=>{ try{ await navigator.share({files:[file], title:'Etiquetas'}); }catch(_){} };
-  };
-  $('#eZpl',body).onclick=()=>{
-    const l=lista(); if(!l.length){ toast('Marque pelo menos um item'); return; }
-    const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([zplEtiquetas(l)],{type:'text/plain'})); a.download=`etiquetas-${hoje()}.zpl`;
-    document.body.appendChild(a); a.click(); a.remove(); toast('Arquivo ZPL baixado');
-  };
+
+/* etiqueta de item do almoxarifado (inteira) */
+function rotuloItemPDF(doc, it){
+  const W=100, M=5;
+  doc.setTextColor(0,0,0); doc.setFont('helvetica','bold'); doc.setFontSize(30);
+  doc.text(pdfTxt(it.codigo),W/2,17,{align:'center'});
+  doc.setLineWidth(0.4); doc.line(M,21,W-M,21);
+  doc.setFontSize(15); const nl=doc.splitTextToSize(pdfTxt(it.nome),W-2*M).slice(0,3);
+  doc.text(nl,W/2,29,{align:'center',lineHeightFactor:1.15});
+  desenhaQR(doc, it.codigo, (W-62)/2, 44, 62);
+  desenhaCode128(doc, it.codigo, 10, 109, 80, 18);
+  doc.setFont('courier','bold'); doc.setFontSize(13); doc.text(pdfTxt(it.codigo),W/2,132,{align:'center'});
+  doc.setFont('helvetica','normal'); doc.setFontSize(11);
+  const rod=[it.local?'Local: '+it.local:'', 'Unid.: '+(it.unidade||'un')].filter(Boolean).join('   ');
+  doc.text(pdfTxt(rod),W/2,140,{align:'center'});
+  if(it.aplicacao){ doc.setFontSize(9); doc.text(pdfTxt(doc.splitTextToSize('Aplicação: '+it.aplicacao,W-2*M)[0]),W/2,146,{align:'center'}); }
 }
 
 /* ---------- central de etiquetas: equipamento (próxima revisão) e identificação livre ----------
- * Padrão único: rolo de 100 × 150 mm na Zebra (203 dpi). Um rótulo é { titulo, sub, chamada, destaque:[…], linhas:[…], qr, barras, rodape }.
+ * Um rótulo é { titulo, sub, chamada, destaque:[…], linhas:[…], qr, barras, rodape }.
  * A identificação também sai em 2, 4 ou 8 por etiqueta, com linha de corte, para peças e caixas pequenas. */
 const ETQ_DIV = { '1':{c:1,l:1,nome:'Etiqueta inteira'}, '2':{c:1,l:2,nome:'2 por etiqueta (recortar)'}, '4':{c:2,l:2,nome:'4 por etiqueta (recortar)'}, '8':{c:2,l:4,nome:'8 por etiqueta (recortar)'} };
 const etqDiv = ()=>{ try{ const t=localStorage.getItem('bm.etq.div'); return ETQ_DIV[t]?t:'1'; }catch(_){ return '1'; } };
 const etqSetDiv = (t)=>{ try{ localStorage.setItem('bm.etq.div',t); }catch(_){} };
 const linkEquip = (id)=> location.origin+location.pathname+'#eq='+encodeURIComponent(id);
-const zTxt = (s)=>String(s||'').replace(/[·•–—]/g,'-').normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[\^~\\]/g,' ').replace(/[^\x20-\x7E]/g,'');
-const quebra = (txt, max)=>{ const out=[]; let l=''; for(const p of String(txt||'').split(/\s+/).filter(Boolean)){ if(!l) l=p; else if((l+' '+p).length<=max) l+=' '+p; else { out.push(l); l=p; } while(l.length>max){ out.push(l.slice(0,max)); l=l.slice(max); } } if(l) out.push(l); return out; };
 const expande = (lista)=>{ const c=[]; for(const {r,qtd} of lista) for(let k=0;k<(qtd||1);k++) c.push(r); return c; };
 
 /* etiqueta inteira, 100 × 150 mm */
@@ -450,92 +394,194 @@ function cortePDF(doc, D){   // linha pontilhada de corte
   for(let c=1;c<D.c;c++){ const x=c*100/D.c; for(let y=1;y<149;y+=2.6) doc.line(x,y,x,y+1.3); }
   for(let l=1;l<D.l;l++){ const y=l*150/D.l; for(let x=1;x<99;x+=2.6) doc.line(x,y,x+1.3,y); }
 }
-async function pdfRotulos(lista, div){
-  const jsPDF=await ensurePDF(), D=ETQ_DIV[div]||ETQ_DIV['1'], por=D.c*D.l, cels=expande(lista);
-  const doc=new jsPDF({unit:'mm', format:[100,150], orientation:'portrait', compress:true});
-  cels.forEach((r,i)=>{ const pos=i%por;
-    if(pos===0 && i>0) doc.addPage([100,150],'portrait');
-    if(por===1){ rotuloInteiroPDF(doc,r); return; }
-    if(pos===0) cortePDF(doc,D);
-    const w=100/D.c, h=150/D.l; rotuloCelulaPDF(doc, r, (pos%D.c)*w, Math.floor(pos/D.c)*h, w, h); });
+
+/* etiqueta de alinhamento: réguas em milímetros a partir de cada borda */
+function rotuloReguaPDF(doc){
+  const W=100, H=150, cx=W/2, tk=(v)=> v%10===0 ? 5 : v%5===0 ? 3.5 : 2;
+  doc.setTextColor(0,0,0); doc.setDrawColor(0); doc.setFont('helvetica','bold'); doc.setFontSize(6.5);
+  for(let x=0;x<=W;x++){ doc.setLineWidth(x%5===0?0.3:0.2); doc.line(x,0,x,tk(x)); doc.line(x,H,x,H-tk(x));
+    if(x%10===0 && x>0 && x<W){ doc.text(String(x), x, 8, {align:'center'}); doc.text(String(x), x, H-6.2, {align:'center'}); } }
+  for(let y=0;y<=H;y++){ doc.setLineWidth(y%5===0?0.3:0.2); doc.line(0,y,tk(y),y); doc.line(W,y,W-tk(y),y);
+    if(y%10===0 && y>0 && y<H){ doc.text(String(y), 6, y+0.9); doc.text(String(y), W-6, y+0.9, {align:'right'}); } }
+  doc.setFontSize(15); doc.text('TOPO', cx, 17, {align:'center'});
+  doc.setFontSize(16); doc.text('TESTE DE ALINHAMENTO', cx, 28, {align:'center'});
+  doc.setFont('helvetica','normal'); doc.setFontSize(11); doc.text(pdfTxt('Zebra ZD220 · etiqueta de 100 × 150 mm'), cx, 35, {align:'center'});
+  doc.setLineWidth(0.7); doc.roundedRect(14, 40, W-28, 14, 2, 2);
+  doc.setFont('helvetica','bold'); doc.setFontSize(15); doc.text(pdfTxt('RÉGUAS EM MILÍMETROS'), cx, 49.3, {align:'center'});
+  doc.setFont('helvetica','normal'); doc.setFontSize(10.5);
+  doc.text(pdfTxt('O zero de cada régua deve cair'), cx, 61, {align:'center'}); doc.text(pdfTxt('na borda da etiqueta.'), cx, 66, {align:'center'});
+  desenhaQR(doc, location.origin+location.pathname, cx-15, 71, 30);
+  desenhaCode128(doc, 'TESTE-0001', 16, 106, W-32, 14); doc.setFont('courier','bold'); doc.setFontSize(12); doc.text('TESTE-0001', cx, 125, {align:'center'});
+  doc.setFont('helvetica','bold'); doc.setFontSize(12); doc.text('ESQ.', 12, 88); doc.text('DIR.', W-12, 88, {align:'right'});
+  doc.setFontSize(15); doc.text('BASE', cx, 137, {align:'center'});
+  doc.setFont('helvetica','normal'); doc.setFontSize(8); doc.text(pdfTxt('Impresso em '+dataBR(hoje())), cx, 141.5, {align:'center'});
+}
+
+/* uma "página" é uma etiqueta física do rolo: { copias, desenha(doc) } */
+function paginasRotulos(lista, div){
+  const D=ETQ_DIV[div]||ETQ_DIV['1'], por=D.c*D.l;
+  if(por===1) return lista.map(({r,qtd})=>({copias:qtd||1, desenha:(doc)=>rotuloInteiroPDF(doc,r)}));
+  const cels=expande(lista), pags=[], w=100/D.c, h=150/D.l;
+  for(let i=0;i<cels.length;i+=por){ const grupo=cels.slice(i,i+por);
+    pags.push({copias:1, desenha:(doc)=>{ cortePDF(doc,D); grupo.forEach((r,pos)=>rotuloCelulaPDF(doc, r, (pos%D.c)*w, Math.floor(pos/D.c)*h, w, h)); }}); }
+  return pags;
+}
+const paginasItens = (lista)=>lista.map(({it,qtd})=>({copias:qtd||1, desenha:(doc)=>rotuloItemPDF(doc,it)}));
+
+const PDF_W=101.6, PDF_H=152.4;   // 4 × 6 pol
+async function pdfDePaginas(pags){
+  const jsPDF=await ensurePDF(), doc=new jsPDF({unit:'mm', format:[PDF_W,PDF_H], orientation:'portrait', compress:true});
+  const k=72/25.4, dx=((PDF_W-100)/2*k).toFixed(3), dy=(-(PDF_H-150)/2*k).toFixed(3); let first=true;
+  for(const p of pags) for(let c=0;c<(p.copias||1);c++){
+    if(!first) doc.addPage([PDF_W,PDF_H],'portrait'); first=false;
+    doc.internal.write('q'); doc.internal.write(`1 0 0 1 ${dx} ${dy} cm`);   // desenho de 100 × 150 mm no centro da página
+    p.desenha(doc);
+    doc.internal.write('Q');
+  }
   return doc.output('blob');
 }
-function zplInteiro(r, qtd){
-  const L=['^XA^CI28^PW800^LL1200^LH0,0']; let y=40;
-  const centro=(txt,h,maxc,max,gap)=>{ quebra(zTxt(txt),maxc).slice(0,max).forEach(l=>{ L.push(`^FO0,${y}^FB800,1,0,C^A0N,${h},${h}^FD${l}^FS`); y+=h+gap; }); };
-  const grande = zTxt(r.titulo).length<=14;
-  centro(r.titulo, grande?90:64, grande?16:22, grande?1:3, 10);
-  if(r.sub) centro(r.sub, 38, 38, 1, 8);
-  L.push(`^FO40,${y+4}^GB720,3,3^FS`); y+=26;
-  if(r.chamada) centro(r.chamada, 52, 28, 2, 10);
-  if((r.destaque||[]).length){ const h=r.destaque.length*84+20; L.push(`^FO40,${y}^GB720,${h},4,B,2^FS`); y+=16; r.destaque.forEach(d=>centro(d, 70, 20, 1, 14)); y+=14; }
-  (r.linhas||[]).filter(Boolean).forEach(l=>centro(l, 40, 36, 2, 8));
-  if(r.qr){ const longo=String(r.qr).length>24, mag=longo?8:10, lado=(longo?37:25)*mag; if(1200-y-(r.barras?230:60)>=lado){ L.push(`^FO${Math.round((800-lado)/2)},${y+6}^BQN,2,${mag}^FDMA,${zTxt(r.qr)}^FS`); y+=lado+30; } }
-  if(r.barras && 1200-y>=220) L.push(`^FO100,${y+10}^BY3,3,130^BCN,130,Y,N,N^FD${zTxt(r.barras)}^FS`);
-  if(r.rodape) L.push(`^FO0,1150^FB800,1,0,C^A0N,28,28^FD${zTxt(r.rodape)}^FS`);
-  L.push(`^PQ${qtd||1}`,'^XZ'); return L.join('\n');
+
+/* "doc" de mentira para a impressão direta: aceita as mesmas chamadas do jsPDF e desenha num canvas, em pontos da impressora */
+function docTela(dpmm, W, H, aj){
+  const c=document.createElement('canvas'); c.width=Math.round(W*dpmm); c.height=Math.round(H*dpmm);
+  const g=c.getContext('2d',{willReadFrequently:true}); g.fillStyle='#fff'; g.fillRect(0,0,c.width,c.height); g.fillStyle='#000'; g.strokeStyle='#000'; g.textBaseline='alphabetic';
+  if(aj && aj.girar){ g.translate(c.width,c.height); g.rotate(Math.PI); }
+  if(aj && (aj.dx||aj.dy)) g.translate(Math.round(aj.dx*dpmm), Math.round(aj.dy*dpmm));
+  let fam='helvetica', est='normal', pt=12, lw=0.2;
+  const px=(mm)=>mm*dpmm, ptmm=(p)=>p*25.4/72, esp=()=>Math.max(1,Math.round(px(lw)));
+  const fonte=()=>{ g.font=`${est==='bold'?'bold ':''}${px(ptmm(pt)).toFixed(2)}px ${fam==='courier'?'"Courier New", Courier, monospace':'Helvetica, Arial, sans-serif'}`; };
+  const d={ canvas:c, dpmm,
+    setFont(f,e){ fam=f||fam; est=e||'normal'; return d; }, setFontSize(p){ pt=p; return d; },
+    setTextColor(){ return d; }, setDrawColor(){ return d; }, setFillColor(){ return d; }, setLineWidth(w){ lw=w; return d; },
+    getTextWidth(t){ fonte(); return g.measureText(String(t)).width/dpmm; },
+    splitTextToSize(t, larg){ fonte(); const lim=px(larg), cabe=(s)=>g.measureText(s).width<=lim, out=[];
+      for(const par of String(t??'').split('\n')){ let l='';
+        for(const p of par.split(/\s+/).filter(Boolean)){ const tent=l?l+' '+p:p;
+          if(cabe(tent)){ l=tent; continue; }
+          if(l) out.push(l); l=p;
+          while(l.length>1 && !cabe(l)){ let n=l.length-1; while(n>1 && !cabe(l.slice(0,n))) n--; out.push(l.slice(0,n)); l=l.slice(n); } }
+        out.push(l); }
+      return out; },
+    text(t,x,y,o){ fonte(); g.textAlign=(o&&o.align)||'left'; const passo=ptmm(pt)*((o&&o.lineHeightFactor)||1.15);
+      (Array.isArray(t)?t:[t]).forEach((s,i)=>g.fillText(String(s), px(x), px(y+i*passo))); return d; },
+    line(x1,y1,x2,y2){ const e=esp();
+      if(Math.abs(y1-y2)<1e-6) g.fillRect(Math.round(px(Math.min(x1,x2))), Math.round(px(y1)-e/2), Math.max(1,Math.round(px(Math.abs(x2-x1)))), e);
+      else if(Math.abs(x1-x2)<1e-6) g.fillRect(Math.round(px(x1)-e/2), Math.round(px(Math.min(y1,y2))), e, Math.max(1,Math.round(px(Math.abs(y2-y1)))));
+      else { g.lineWidth=e; g.beginPath(); g.moveTo(px(x1),px(y1)); g.lineTo(px(x2),px(y2)); g.stroke(); }
+      return d; },
+    rect(x,y,w,h,modo){ if(modo==='F') g.fillRect(Math.round(px(x)),Math.round(px(y)),Math.max(1,Math.round(px(w))),Math.max(1,Math.round(px(h)))); else { g.lineWidth=esp(); g.strokeRect(px(x),px(y),px(w),px(h)); } return d; },
+    roundedRect(x,y,w,h,rx){ const e=esp(), r=px(rx||0), m=e%2?0.5:0, X=Math.round(px(x))+m, Y=Math.round(px(y))+m, L=Math.round(px(w)), A=Math.round(px(h));
+      g.lineWidth=e; g.beginPath(); g.moveTo(X+r,Y); g.arcTo(X+L,Y,X+L,Y+A,r); g.arcTo(X+L,Y+A,X,Y+A,r); g.arcTo(X,Y+A,X,Y,r); g.arcTo(X,Y,X+L,Y,r); g.closePath(); g.stroke(); return d; },
+  };
+  return d;
 }
-function zplCelula(L, r, x, y, w, h){   // medidas em pontos (8 por mm)
-  const larga=w>480, alta=h>400, pad=larga?32:20, larg=w-2*pad;
-  const B = larga ? {t:72,tMin:40,l:36,lMin:26,mag:7,c:36,rp:22} : alta ? {t:48,tMin:28,l:30,lMin:22,mag:6,c:30,rp:18} : {t:36,tMin:24,l:24,lMin:18,mag:4,c:24,rp:16};
-  const linhas=(r.linhas||[]).filter(Boolean), cod=zTxt(r.qr||''), n=cod.length;
-  const lado = cod ? (n<=14?21:n<=26?25:29)*B.mag : 0;
-  const topo=y+pad, fim=y+h-pad-(cod ? lado+14 : (r.rodape ? B.rp+8 : 0));
-  let plano;
-  for(const k of [1.6,1.4,1.2,1,0.9,0.8,0.7,0.6]){
-    const itens=[]; let alt=0;
-    const col=(a,fat)=>Math.max(4,Math.floor(larg/(a*fat)));
-    const cabe=(txts,a,fat,alvo)=>txts.every(t=>quebra(t,col(a,fat)).length<=alvo && t.split(/\s+/).every(w=>w.length<=col(a,fat)));
-    const mede=(txts,max,min,fat,alvo)=>{ txts=txts.map(zTxt).filter(Boolean); if(!txts.length) return; let a=Math.round(max*k); const piso=Math.min(min,a);
-      while(a>piso && !cabe(txts,a,fat,alvo)) a-=2;
-      for(const t of txts){ const ls=quebra(t,col(a,fat)).slice(0,2); itens.push({ls,a}); alt+=ls.length*(a+4)+4; } };
-    mede([r.titulo], B.t, B.tMin, 0.56, 2); mede(linhas, B.l, B.lMin, 0.5, 1);
-    plano=itens; if(alt<=fim-topo) break;
+/* imagem em preto e branco → campo gráfico do ZPL (^GFA), com a compactação padrão da Zebra */
+function zplDaTela(c, copias){
+  const g=c.getContext('2d'), w=c.width, h=c.height, px=g.getImageData(0,0,w,h).data, bpl=Math.ceil(w/8), HEX='0123456789ABCDEF';
+  const rep=(n)=>{ let s=''; while(n>400){ s+='z'; n-=400; } if(n>=20){ const m=Math.floor(n/20); s+=String.fromCharCode(102+m); n-=m*20; } if(n>0) s+=String.fromCharCode(70+n); return s; };
+  let dados='', ant=null;
+  for(let y=0;y<h;y++){
+    let lin='';
+    for(let b=0;b<bpl;b++){ let v=0; for(let k=0;k<8;k++){ const x=b*8+k; if(x<w){ const i=(y*w+x)*4; if(px[i]*0.299+px[i+1]*0.587+px[i+2]*0.114<150) v|=(0x80>>k); } } lin+=HEX[v>>4]+HEX[v&15]; }
+    if(lin===ant){ dados+=':'; continue; }
+    ant=lin;
+    const z=lin.match(/0+$/), f=lin.match(/F+$/); let fim=lin.length, cauda='';
+    if(z){ fim-=z[0].length; cauda=','; } else if(f){ fim-=f[0].length; cauda='!'; }
+    let i=0; while(i<fim){ let j=i+1; while(j<fim && lin[j]===lin[i]) j++; dados+=(j-i>1?rep(j-i):'')+lin[i]; i=j; }
+    dados+=cauda;
   }
-  let yy=topo;
-  for(const it of plano){ for(const l of it.ls){ if(yy+it.a>fim+4) break; L.push(`^FO${x+pad},${yy}^A0N,${it.a},${it.a}^FD${l}^FS`); yy+=it.a+4; } yy+=4; }
-  if(cod){ const qy=y+h-pad-lado; L.push(`^FO${x+pad},${qy-10}^BQN,2,${B.mag}^FDMA,${cod}^FS`);
-    let a=B.c; while(a>16 && n*a*0.56>larg-lado-16) a-=2;
-    L.push(`^FO${x+pad+lado+16},${r.barras&&larga?qy:Math.round(qy+lado/2-a/2)}^A0N,${a},${a}^FD${cod}^FS`);
-    if(r.barras && larga) L.push(`^FO${x+pad+lado+24},${qy+50}^BY2,3,80^BCN,80,N,N,N^FD${zTxt(r.barras)}^FS`);
-  }
-  if(r.rodape) L.push(`^FO${x},${y+h-pad-B.rp}^FB${w-pad},1,0,R^A0N,${B.rp},${B.rp}^FD${zTxt(r.rodape)}^FS`);
+  return `^XA^PON^PW${w}^LH0,0^LS0^FO0,0^GFA,${bpl*h},${bpl*h},${bpl},${dados}^FS^PQ${copias||1},0,0,N^XZ\n`;
 }
-function zplRotulos(lista, div){
-  const D=ETQ_DIV[div]||ETQ_DIV['1'], por=D.c*D.l;
-  if(por===1) return lista.map(({r,qtd})=>zplInteiro(r,qtd)).join('\n');
-  const cels=expande(lista), out=[], w=800/D.c, h=1200/D.l;
-  for(let i=0;i<cels.length;i+=por){
-    const L=['^XA^CI28^PW800^LL1200^LH0,0'];
-    for(let c=1;c<D.c;c++) L.push(`^FO${c*w},0^GB1,1200,1^FS`);
-    for(let l=1;l<D.l;l++) L.push(`^FO0,${l*h}^GB800,1,1^FS`);
-    cels.slice(i,i+por).forEach((r,pos)=>zplCelula(L, r, (pos%D.c)*w, Math.floor(pos/D.c)*h, w, h));
-    L.push('^PQ1','^XZ'); out.push(L.join('\n'));
-  }
-  return out.join('\n');
+/* ajuste fino da impressão direta, guardado neste aparelho: deslocamento em mm e giro de 180° */
+const numAj = (v)=>{ const n=parseFloat(String(v??'').replace(',','.')); return isFinite(n) ? Math.max(-10,Math.min(10,n)) : 0; };
+const etqAjuste = ()=>{ try{ const a=JSON.parse(localStorage.getItem('bm.etq.aj')||'{}'); return {dx:numAj(a.dx), dy:numAj(a.dy), girar:!!a.girar}; }catch(_){ return {dx:0,dy:0,girar:false}; } };
+function zplDePaginas(pags){ const aj=etqAjuste(); let z=''; for(const p of pags){ const d=docTela(8,100,150,aj); p.desenha(d); z+=zplDaTela(d.canvas, p.copias); } return z; }
+
+/* impressão direta: o navegador fala com a Zebra pelo cabo USB (WebUSB). Na primeira vez ele pergunta qual aparelho usar. */
+const ZEBRA_USB = 0x0A5F;
+const temUSB = ()=> !!(navigator.usb && window.isSecureContext);
+async function zebraAchar(){   // tem de ser chamada logo depois de um clique
+  const ja=(await navigator.usb.getDevices()).find(d=>d.vendorId===ZEBRA_USB);
+  return ja || await navigator.usb.requestDevice({filters:[{vendorId:ZEBRA_USB}]});
 }
-/* Tela final comum: PDF pronto para imprimir ou arquivo ZPL */
-async function entregaRotulos(lista, div, saida){
-  const D=ETQ_DIV[div]||ETQ_DIV['1'], por=D.c*D.l, n=lista.reduce((a,x)=>a+(x.qtd||1),0), fol=Math.ceil(n/por);
-  if(saida==='zpl'){
-    const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([zplRotulos(lista,div)],{type:'text/plain'})); a.download=`etiquetas-${hoje()}.zpl`;
-    document.body.appendChild(a); a.click(); a.remove(); toast('Arquivo ZPL baixado'); return;
+async function zebraEnviar(dev, texto){
+  const dados=new TextEncoder().encode(texto);
+  await dev.open();
+  try{
+    if(!dev.configuration) await dev.selectConfiguration(1);
+    let alvo=null;
+    for(const itf of dev.configuration.interfaces) for(const alt of itf.alternates){
+      const ep=alt.endpoints.find(e=>e.direction==='out' && e.type==='bulk');
+      if(ep && (!alvo || (alt.interfaceClass===7 && alvo.classe!==7))) alvo={n:itf.interfaceNumber, alt:alt.alternateSetting, ep:ep.endpointNumber, classe:alt.interfaceClass};
+    }
+    if(!alvo) throw new Error('não encontrei a porta de impressão desta Zebra');
+    await dev.claimInterface(alvo.n);
+    try{
+      if(alvo.alt) await dev.selectAlternateInterface(alvo.n, alvo.alt);
+      for(let i=0;i<dados.length;i+=16384){ const r=await dev.transferOut(alvo.ep, dados.subarray(i,i+16384)); if(r.status!=='ok') throw new Error('a impressora recusou os dados ('+r.status+')'); }
+    }finally{ try{ await dev.releaseInterface(alvo.n); }catch(_){} }
+  }finally{ try{ await dev.close(); }catch(_){} }
+}
+/* Chamar no começo do clique: no modo USB já deixa a Zebra escolhida (ou avisa e devolve null) */
+async function etqSaida(saida){
+  if(saida!=='usb') return {saida:'pdf'};
+  try{ return {saida:'usb', dev:await zebraAchar()}; }
+  catch(e){ toast(e && e.name==='NotFoundError' ? 'Nenhuma impressora escolhida' : 'Não consegui acessar a Zebra: '+(e.message||e), 5000); return null; }
+}
+/* Entrega as etiquetas: direto na Zebra, ou PDF pronto para imprimir */
+async function entregaPaginas(pags, via, resumo){
+  const n=pags.reduce((a,p)=>a+(p.copias||1),0);
+  if(via.saida==='usb'){
+    toast('Enviando para a Zebra…',4000);
+    try{ await zebraEnviar(via.dev, zplDePaginas(pags)); }
+    catch(e){ abrir('A etiqueta não foi impressa', `<div class="block"><b>A Zebra não recebeu a etiqueta.</b><br><small>${esc(e.message||String(e))}</small></div>
+      <p class="note">Confira se ela está ligada, com a luz verde, e com o cabo USB neste computador. Se continuar, volte e use o botão <b>Gerar PDF</b>.</p>`); return false; }
+    toast(`🖨️ ${n} etiqueta${n>1?'s':''} enviada${n>1?'s':''} para a Zebra`,4000); return true;
   }
   toast('Gerando etiquetas…',4000);
-  let blob; try{ blob=await pdfRotulos(lista,div); }catch(e){ toast('Não foi possível gerar: '+(e.message||e),5000); return; }
+  let blob; try{ blob=await pdfDePaginas(pags); }catch(e){ toast('Não foi possível gerar: '+(e.message||e),5000); return false; }
   const nome=`etiquetas-${hoje()}.pdf`, url=URL.createObjectURL(blob), file=new File([blob],nome,{type:'application/pdf'});
-  const resumo = por===1 ? `<b>🏷️ ${n} etiqueta${n>1?'s':''}</b><br><small>100 × 150 mm · uma por página</small>`
-    : `<b>🏷️ ${n} identificaç${n>1?'ões':'ão'}</b><br><small>${fol} etiqueta${fol>1?'s':''} de 100 × 150 mm · ${por} em cada, para recortar</small>`;
-  const b2=abrir('Etiquetas prontas', `<div class="block pdf-ok">${resumo}</div>
+  const b2=abrir('Etiquetas prontas', `<div class="block pdf-ok">${resumo || `<b>🏷️ ${n} etiqueta${n>1?'s':''}</b><br><small>100 × 150 mm · uma por página</small>`}</div>
     <div class="stack"><a class="btn pri" href="${url}" target="_blank" rel="noopener">🖨️ Abrir para imprimir</a>
     <a class="btn dark" href="${url}" download="${nome}">⬇️ Baixar PDF</a><button class="btn ghost" id="eSh">📤 Compartilhar</button></div>
-    <p class="note">Impressora: <b>ZDesigner ZD220</b> · papel <b>100 × 150 mm</b> · escala <b>100%</b> (sem "ajustar à página").</p>`);
+    <p class="note">No Mac: impressora <b>Zebra ZD220</b>, papel <b>4.00x6.00"</b> (102 × 152 mm) e escala <b>100%</b>.<br>No Windows: <b>ZDesigner ZD220</b>, etiqueta de 100 × 150 mm, sem "ajustar à página".</p>`);
   if(!(navigator.canShare&&navigator.canShare({files:[file]}))) $('#eSh',b2).hidden=true;
   $('#eSh',b2).onclick=async()=>{ try{ await navigator.share({files:[file], title:'Etiquetas'}); }catch(_){} };
+  return true;
 }
-const etqBotoes = `<button class="btn pri" type="submit">🖨️ Gerar PDF para imprimir</button>
-  <button class="btn ghost" type="button" data-zpl>⬇️ Baixar ZPL (envio direto à Zebra)</button>`;
+const etqBotoes = ()=> temUSB()
+  ? `<button class="btn pri" type="button" data-usb>🖨️ Imprimir na Zebra (USB)</button><button class="btn dark" type="submit">📄 Gerar PDF</button>`
+  : `<button class="btn pri" type="submit">📄 Gerar PDF para imprimir</button>`;
+const etqNota = ()=> temUSB()
+  ? 'O botão <b>Imprimir na Zebra</b> manda a etiqueta direto pelo cabo USB, sem janela de impressão. Na primeira vez o navegador pergunta qual impressora usar.'
+  : 'Neste aparelho a etiqueta sai em PDF. No computador com a Zebra, pelo Chrome, aparece o botão de imprimir direto.';
 
+function formEtiquetas(pre){
+  const itens=itensAlmox();
+  if(!itens.length){ toast('Cadastre itens primeiro'); return; }
+  const sel=new Map((pre||[]).map(p=>[p.id,p.qtd||1]));
+  const body=abrir('🏷️ Etiquetas — itens do almoxarifado', `<form id="fEtqI" autocomplete="off">
+    <p class="note">Marque os itens e a quantidade de etiquetas. Cada etiqueta tem <b>QR code</b>, <b>código de barras (Code 128)</b>, código e descrição.</p>
+    <input class="in" id="eBusca" type="search" placeholder="🔍 Filtrar">
+    <div class="list mt8" id="eList"></div>
+    <div class="stack mt8">${etqBotoes()}</div>
+    <p class="note">${etqNota()}</p></form>`);
+  const render=()=>{ const q=$('#eBusca',body).value.trim().toLowerCase();
+    $('#eList',body).innerHTML=itens.filter(i=>!q||rotuloItem(i).toLowerCase().includes(q)).map(i=>`<div class="item etq"><label class="chk"><input type="checkbox" data-id="${esc(i.id)}" ${sel.has(i.id)?'checked':''}> <b>${esc(i.codigo)}</b> ${esc(i.nome)}</label>
+      <input class="in sm" data-q="${esc(i.id)}" inputmode="numeric" value="${sel.get(i.id)||1}" style="width:64px;margin:0"></div>`).join('');
+    $('#eList',body).querySelectorAll('[data-id]').forEach(c=>c.onchange=()=>{ if(c.checked) sel.set(c.dataset.id, Number($(`[data-q="${c.dataset.id}"]`,body).value)||1); else sel.delete(c.dataset.id); });
+    $('#eList',body).querySelectorAll('[data-q]').forEach(c=>c.oninput=()=>{ if(sel.has(c.dataset.q)) sel.set(c.dataset.q, Math.max(1,parseInt(c.value,10)||1)); });
+  };
+  $('#eBusca',body).oninput=render; render();
+  const gera=async(saida)=>{
+    const l=[...sel.entries()].map(([id,qtd])=>({it:maquinas.find(m=>m.id===id), qtd})).filter(x=>x.it);
+    if(!l.length){ toast('Marque pelo menos um item'); return; }
+    const via=await etqSaida(saida); if(!via) return;
+    await entregaPaginas(paginasItens(l), via);
+  };
+  $('#fEtqI',body).onsubmit=e=>{ e.preventDefault(); gera('pdf'); };
+  if($('[data-usb]',body)) $('[data-usb]',body).onclick=()=>gera('usb');
+}
 function formCentralEtiquetas(){
   const eqs=maquinas.filter(m=>!isAlmox(m)).sort((a,b)=>(a.nome||'').localeCompare(b.nome||'','pt-BR'));
   const body=abrir('🏷️ Etiquetas', `<div class="stack">
@@ -543,10 +589,32 @@ function formCentralEtiquetas(){
     <button class="btn pri" id="ceEquip">🔧 Etiqueta de próxima revisão</button>
     <button class="btn dark" id="ceLivre">🔖 Etiqueta de identificação (texto livre)</button>
     ${itensAlmox().length?`<button class="btn ghost" id="ceAlmox">📦 Etiquetas de itens do almoxarifado</button>`:''}
-    <p class="note">Padrão único: rolo de <b>100 × 150 mm</b>. A identificação também sai em 2, 4 ou 8 por etiqueta, para recortar.</p></div>`);
+    <button class="btn ghost" id="ceAlinha">📐 Etiqueta de alinhamento e ajustes</button>
+    <p class="note">Rolo de <b>100 × 150 mm</b> na Zebra. A identificação também sai em 2, 4 ou 8 por etiqueta, para recortar.</p></div>`);
+  $('#ceAlinha',body).onclick=()=>formEtiquetaAlinhamento();
   $('#ceEquip',body).onclick=()=>{ const m=maquinas.find(x=>x.id===$('#ceEq',body).value); if(m) formEtiquetaEquip(m); };
   $('#ceLivre',body).onclick=()=>formEtiquetaLivre();
   if($('#ceAlmox',body)) $('#ceAlmox',body).onclick=()=>formEtiquetas();
+}
+function formEtiquetaAlinhamento(){
+  const a=etqAjuste();
+  const body=abrir('📐 Etiqueta de alinhamento', `<form id="fEtqA" class="stack" autocomplete="off">
+    <p class="note">Imprime uma etiqueta com <b>réguas em milímetros</b> nas quatro bordas. O zero de cada régua deve cair na borda da etiqueta.</p>
+    ${temUSB()?`<div class="grid2">
+      <label class="f"><span>Deslocar para a direita (mm)</span><input class="in" name="dx" inputmode="decimal" value="${String(a.dx).replace('.',',')}"></label>
+      <label class="f"><span>Deslocar para baixo (mm)</span><input class="in" name="dy" inputmode="decimal" value="${String(a.dy).replace('.',',')}"></label>
+    </div>
+    <label class="chk"><input type="checkbox" name="girar" ${a.girar?'checked':''}> Girar 180° (sai da impressora com o outro lado primeiro)</label>
+    <p class="note">Esses ajustes valem para a <b>impressão direta por USB</b> neste computador e ficam guardados. Use número negativo para deslocar para a esquerda ou para cima.</p>`:''}
+    ${etqBotoes()}</form>`);
+  const f=$('#fEtqA',body);
+  const gera=async(saida)=>{
+    if(f.dx){ try{ localStorage.setItem('bm.etq.aj', JSON.stringify({dx:numAj(f.dx.value), dy:numAj(f.dy.value), girar:f.girar.checked})); }catch(_){} }
+    const via=await etqSaida(saida); if(!via) return;
+    await entregaPaginas([{copias:1, desenha:rotuloReguaPDF}], via);
+  };
+  f.onsubmit=e=>{ e.preventDefault(); gera('pdf'); };
+  if($('[data-usb]',body)) $('[data-usb]',body).onclick=()=>gera('usb');
 }
 async function formEtiquetaEquip(m){
   const u=unidade(m), leit=leituraAtual(m, await revsOf(m.id));
@@ -565,14 +633,15 @@ async function formEtiquetaEquip(m){
     <label class="f"><span>Observação (opcional)</span><input class="in" name="obs" placeholder="Ex.: óleo 15W40, filtros trocados"></label>
     <label class="f"><span>Quantidade de etiquetas</span><input class="in" name="qtd" inputmode="numeric" value="1"></label>
     ${souAdmin()?`<label class="chk"><input type="checkbox" name="guardar" checked> Guardar a próxima revisão no cadastro (entra nos alertas)</label>`:''}
-    ${etqBotoes}
-    <p class="note">Etiqueta de <b>100 × 150 mm</b>, com um <b>QR code</b> que abre este equipamento no sistema.</p></form>`);
+    ${etqBotoes()}
+    <p class="note">A etiqueta leva um <b>QR code</b> que abre este equipamento no sistema. ${etqNota()}</p></form>`);
   const f=$('#fEtqE',body);
   f.serv.onchange=()=>{ const d=itens.find(x=>x.nome.trim().toLowerCase()===f.serv.value.trim().toLowerCase()); if(d){ f.pd.value=d.vence||''; f.pl.value=fmtNum(d.prox); } };
   const gera=async(saida)=>{
     const serv=f.serv.value.trim(), pd=f.pd.value, pl=parseBR(f.pl.value), lt=parseBR(f.leit.value);
     if(!serv){ toast('Informe o serviço'); return; }
     if(!pd && pl==null){ toast('Informe a data ou a leitura da próxima revisão'); return; }
+    const via=await etqSaida(saida); if(!via) return;
     const destaque=[]; if(pd) destaque.push('PRÓXIMA: '+dataBR(pd)); if(pl!=null) destaque.push((pd?'ou com ':'PRÓXIMA: ')+num(pl)+' '+u);
     const r={ titulo:m.nome, sub:[m.placa, (m.tipo||'').split('•')[0].trim()].filter(Boolean).join(' · '), chamada:serv.toUpperCase(), destaque,
       linhas:[f.feito.value?('Feito em '+dataBR(f.feito.value)+(lt!=null?' · '+num(lt)+' '+u:'')):'', f.obs.value.trim()], qr:linkEquip(m.id), rodape:'Aponte a câmera no QR para abrir no sistema' };
@@ -584,10 +653,10 @@ async function formEtiquetaEquip(m){
       if(i>=0) docs[i]={...docs[i], ...novo}; else docs.push({id:uid(), nome:serv, obs:'', ...novo});
       await saveRecord('maquinas',{...atualM, docs}); await loadMaquinas(); await calcAlertas(); renderTabs(); renderMain();
     }
-    await entregaRotulos([{r, qtd}], '1', saida);
+    await entregaPaginas(paginasRotulos([{r, qtd}], '1'), via);
   };
   f.onsubmit=e=>{ e.preventDefault(); gera('pdf'); };
-  $('[data-zpl]',body).onclick=()=>gera('zpl');
+  if($('[data-usb]',body)) $('[data-usb]',body).onclick=()=>{ if(f.reportValidity()) gera('usb'); };
 }
 function formEtiquetaLivre(){
   const fila=[];   // identificações já adicionadas a esta impressão
@@ -603,8 +672,8 @@ function formEtiquetaLivre(){
       <label class="f"><span>Formato</span><select class="in" name="div">${Object.entries(ETQ_DIV).map(([k,v])=>`<option value="${k}" ${etqDiv()===k?'selected':''}>${v.nome}</option>`).join('')}</select></label>
     </div>
     <label class="chk"><input type="checkbox" name="data" checked> Colocar a data de hoje no rodapé</label>
-    <button class="btn dark" type="button" id="lMais">➕ Adicionar outra identificação nesta impressão</button>
-    ${etqBotoes}
+    <button class="btn ghost" type="button" id="lMais">➕ Adicionar outra identificação nesta impressão</button>
+    ${etqBotoes()}
     <p class="note" id="lNota"></p></form>`);
   const f=$('#fEtqL',body);
   const le=()=>{ const titulo=f.titulo.value.trim(); if(!titulo) return null;
@@ -612,15 +681,18 @@ function formEtiquetaLivre(){
   const pinta=()=>{ const D=ETQ_DIV[f.div.value], por=D.c*D.l;
     $('#lFila',body).innerHTML = fila.length ? `<h3 class="sec">Nesta impressão (${fila.reduce((a,x)=>a+x.qtd,0)})</h3><div class="list">${fila.map((x,i)=>`<div class="item etq"><div style="min-width:0"><b>${esc(x.titulo)}</b>${x.qtd>1?' × '+x.qtd:''}<br><small>${esc([...x.linhas, x.cod].filter(Boolean).join(' · '))}</small></div><button type="button" class="btn ghost" data-rm="${i}" style="width:auto;min-height:36px;padding:4px 12px" aria-label="Tirar da impressão">✕</button></div>`).join('')}</div>` : '';
     $('#lFila',body).querySelectorAll('[data-rm]').forEach(b=>b.onclick=()=>{ fila.splice(Number(b.dataset.rm),1); pinta(); });
-    $('#lNota',body).innerHTML = por>1 ? `Cabem <b>${por}</b> identificações em cada etiqueta de 100 × 150 mm. Depois de imprimir, recorte na linha pontilhada.` : 'Não precisa cadastrar nada: digite e imprima. Para peças pequenas, escolha o formato de 4 ou 8 por etiqueta.'; };
+    $('#lNota',body).innerHTML = (por>1 ? `Cabem <b>${por}</b> identificações em cada etiqueta de 100 × 150 mm. Depois de imprimir, recorte na linha pontilhada. ` : 'Não precisa cadastrar nada: digite e imprima. Para peças pequenas, escolha o formato de 4 ou 8 por etiqueta. ')+etqNota(); };
   $('#lMais',body).onclick=()=>{ const x=le(); if(!x){ toast('Informe o título'); f.titulo.focus(); return; } fila.push(x); f.titulo.value=f.l1.value=f.l2.value=f.l3.value=f.cod.value=''; f.qtd.value='1'; pinta(); f.titulo.focus(); };
   f.div.onchange=()=>{ etqSetDiv(f.div.value); pinta(); };
   pinta();
   const gera=async(saida)=>{
     const x=le(), todos=[...fila, ...(x?[x]:[])]; if(!todos.length){ toast('Informe o título'); f.titulo.focus(); return; }
-    const div=f.div.value; etqSetDiv(div); const rodape=f.data.checked?('Identificado em '+dataBR(hoje())):'';
-    await entregaRotulos(todos.map(t=>({ r:{ titulo:t.titulo, linhas:t.linhas, qr:t.cod||null, barras:(t.cod && (div==='1'||div==='2'))?t.cod:null, rodape }, qtd:t.qtd })), div, saida);
+    const via=await etqSaida(saida); if(!via) return;
+    const div=f.div.value, D=ETQ_DIV[div], por=D.c*D.l; etqSetDiv(div); const rodape=f.data.checked?('Identificado em '+dataBR(hoje())):'';
+    const lista=todos.map(t=>({ r:{ titulo:t.titulo, linhas:t.linhas, qr:t.cod||null, barras:(t.cod && (div==='1'||div==='2'))?t.cod:null, rodape }, qtd:t.qtd }));
+    const n=lista.reduce((a,q)=>a+q.qtd,0), fol=Math.ceil(n/por);
+    await entregaPaginas(paginasRotulos(lista, div), via, por>1 ? `<b>🏷️ ${n} identificaç${n>1?'ões':'ão'}</b><br><small>${fol} etiqueta${fol>1?'s':''} de 100 × 150 mm · ${por} em cada, para recortar</small>` : '');
   };
   f.onsubmit=e=>{ e.preventDefault(); gera('pdf'); };
-  $('[data-zpl]',body).onclick=()=>gera('zpl');
+  if($('[data-usb]',body)) $('[data-usb]',body).onclick=()=>gera('usb');
 }
