@@ -661,7 +661,7 @@ window.Cloud = (() => {
   async function adminAcesso(acao, payload) {
     const { data, error } = await sb.functions.invoke('gerenciar-acesso', { body: { acao, ...(payload || {}) } });
     const body = (data && typeof data === 'object') ? data : null;
-    const map = { not_admin: 'Apenas o administrador pode gerenciar acessos.', ultimo_admin: 'Não é possível bloquear o último administrador.', email_invalido: 'E-mail inválido.', nao_encontrado: 'Pessoa não encontrada.' };
+    const map = { admin_protegido: 'A senha do administrador só se troca em Menu › Alterar senha.', nome_obrigatorio: 'Informe o nome da pessoa.', not_admin: 'Apenas o administrador pode gerenciar acessos.', ultimo_admin: 'Não é possível bloquear o último administrador.', email_invalido: 'E-mail inválido.', nao_encontrado: 'Pessoa não encontrada.' };
     if (body && body.ok === false) throw new Error(map[body.error] || body.error || 'Erro');
     if (error) throw new Error((body && (map[body.error] || body.error)) || error.message || 'Falha na função de acesso');
     return body;
@@ -699,8 +699,12 @@ window.Cloud = (() => {
   }
   async function changePassword(newPassword) {
     if (!sb || !session) throw new Error('Faça login primeiro');
-    const { error } = await sb.auth.updateUser({ password: newPassword });
+    const { data, error } = await sb.auth.updateUser({ password: newPassword, data: { trocar_senha: false } });
     if (error) throw error;
+    if (data && data.user && session) session = { ...session, user: data.user };
+  }
+  function precisaTrocarSenha() {
+    return !!(session && session.user && session.user.user_metadata && session.user.user_metadata.trocar_senha);
   }
 
   async function nextOsNumero(localMin) {
@@ -718,6 +722,7 @@ window.Cloud = (() => {
     login,
     logout,
     changePassword,
+    precisaTrocarSenha,
     requestRecovery,
     finishRecovery,
     isRecovery: () => recovering,

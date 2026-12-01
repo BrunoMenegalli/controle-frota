@@ -1334,6 +1334,7 @@ function formLogin(msg){
     const btn=f.querySelector('button[type=submit]'); btn.disabled=true; btn.textContent='Entrando…';
     try{
       await Cloud.login(f.email.value, f.password.value);
+      if(Cloud.precisaTrocarSenha()){ formNovaSenha(null,null,true); await refresh(); renderCloudBtn(); return; }
       fechar(); toast('Conectado e sincronizado ✔');
       await refresh(); renderCloudBtn();
     }catch(err){
@@ -1497,15 +1498,17 @@ async function formAcessos(){
         ${lastAdmin?'<small>Não é possível bloquear o último administrador.</small>':
           `<div class="btn-row mt8">${ativo
             ? `<button type="button" class="btn danger" data-acao="bloquear" data-email="${esc(m.email)}">🚫 Bloquear</button>`
-            : `<button type="button" class="btn ghost" data-acao="desbloquear" data-email="${esc(m.email)}">✅ Desbloquear</button>`}</div>`}
+            : `<button type="button" class="btn ghost" data-acao="desbloquear" data-email="${esc(m.email)}">✅ Desbloquear</button>`}
+            ${m.role!=='admin'?`<button type="button" class="btn ghost" data-senha="${esc(m.email)}" data-nome="${esc(m.nome||m.email)}">🔑 Nova senha provisória</button>`:''}</div>`}
       </div>`;
     }).join('')||'<div class="empty">Ninguém cadastrado.</div>'}</div>
-    <h3 class="sec">Liberar acesso</h3>
+    <h3 class="sec">➕ Adicionar pessoa</h3>
     <form id="fLib">
       <label class="f"><span>Nome</span><input class="in" name="nome" required placeholder="Nome da pessoa"></label>
-      <label class="f"><span>E-mail</span><input class="in" type="email" name="email" required placeholder="email@exemplo.com"></label>
+      <label class="f"><span>E-mail (opcional)</span><input class="in" type="email" name="email" placeholder="deixe em branco se a pessoa não tiver"></label>
       <label class="f"><span>Papel</span><select class="in" name="role"><option value="membro">Membro — só abre OS</option><option value="assistente">Assistente — lança e corrige, sem custos, não finaliza nem exclui</option></select></label>
-      <button class="btn pri" type="submit">✉️ Liberar acesso (envia e-mail para criar senha)</button>
+      <button class="btn pri" type="submit">🔑 Criar acesso com senha provisória</button>
+      <p class="note">O app gera uma senha provisória para você mandar no WhatsApp. No primeiro acesso a pessoa cria a senha dela. Sem e-mail, o login fica como um apelido do seu e-mail.</p>
     </form>`;
   body.querySelectorAll('[data-acao]').forEach(b=>b.onclick=async()=>{
     const acao=b.dataset.acao, email=b.dataset.email;
@@ -1513,14 +1516,37 @@ async function formAcessos(){
     try{ await Cloud.adminAcesso(acao,{email}); toast(acao==='bloquear'?'Acesso bloqueado ✔':'Acesso liberado ✔'); formAcessos(); }
     catch(err){ toast(err.message||String(err)); }
   });
+  body.querySelectorAll('[data-senha]').forEach(b=>b.onclick=async()=>{
+    const email=b.dataset.senha, nome=b.dataset.nome;
+    if(!confirm('Gerar uma nova senha provisória para '+nome+'?\nA senha antiga deixa de valer e a pessoa sai de todos os aparelhos.')) return;
+    b.disabled=true;
+    try{ const r=await Cloud.adminAcesso('senha_provisoria',{email}); mostrarCredencial(nome, r.email, r.senha); }
+    catch(err){ b.disabled=false; toast(err.message||String(err)); }
+  });
   $('#fLib',body).onsubmit=async e=>{
-    e.preventDefault(); const f=e.target; const btn=f.querySelector('button[type=submit]'); btn.disabled=true; btn.textContent='Enviando…';
+    e.preventDefault(); const f=e.target; const btn=f.querySelector('button[type=submit]'); btn.disabled=true; btn.textContent='Criando…';
+    const nome=f.nome.value.trim();
     try{
-      const r=await Cloud.adminAcesso('liberar',{nome:f.nome.value, email:f.email.value, role:f.role.value});
-      toast(r.convite?'Convite enviado por e-mail ✔':'Acesso liberado ✔');
-      formAcessos();
-    }catch(err){ btn.disabled=false; btn.textContent='✉️ Liberar acesso (envia e-mail para criar senha)'; toast(err.message||String(err)); }
+      const r=await Cloud.adminAcesso('liberar',{nome, email:f.email.value.trim(), role:f.role.value, modo:'senha'});
+      if(r.senha) mostrarCredencial(nome, r.email, r.senha);
+      else { toast(r.existia?'Essa pessoa já tinha conta: acesso liberado ✔ (use 🔑 Nova senha provisória se precisar)':'Acesso liberado ✔'); formAcessos(); }
+    }catch(err){ btn.disabled=false; btn.textContent='🔑 Criar acesso com senha provisória'; toast(err.message||String(err)); }
   };
+}
+function mostrarCredencial(nome, email, senha){
+  const link=location.origin+location.pathname;
+  const msg=`Olá, ${nome}! Seu acesso ao BM Sistemas (frota):\n\n🔗 ${link}\n📧 Login: ${email}\n🔑 Senha provisória: ${senha}\n\nNo primeiro acesso o app pede para você criar a sua senha. Não repasse esta mensagem.`;
+  const body=abrir('Acesso criado ✔', `
+    <div class="block pdf-ok"><b>${esc(nome)}</b><br>Login: <b>${esc(email)}</b><br>Senha provisória: <b style="font-size:1.25em;letter-spacing:1px">${esc(senha)}</b></div>
+    <p class="note">Esta senha só aparece agora. Mande para a pessoa e feche esta tela. Se perder, gere outra em 🔑 Nova senha provisória.</p>
+    <div class="stack">
+      <button class="btn pri" id="bWa">💬 Enviar pelo WhatsApp</button>
+      <button class="btn ghost" id="bCopia">📋 Copiar mensagem</button>
+      <button class="btn ghost" id="bVoltaAc">↩️ Voltar para acessos</button>
+    </div>`);
+  $('#bWa',body).onclick=()=>window.open('https://wa.me/?text='+encodeURIComponent(msg),'_blank');
+  $('#bCopia',body).onclick=async()=>{ try{ await navigator.clipboard.writeText(msg); toast('Mensagem copiada ✔'); }catch(_){ toast('Não deu para copiar — anote a senha'); } };
+  $('#bVoltaAc',body).onclick=()=>formAcessos();
 }
 function formEsqueci(emailPre, msg){
   const body=abrir('Recuperar senha', `
@@ -1540,9 +1566,9 @@ function formEsqueci(emailPre, msg){
     }catch(err){ formEsqueci(f.email.value, 'Não foi possível enviar: '+(err.message||err)); }
   };
 }
-function formNovaSenha(msg, recoveryError){
-  const body=abrir('Criar nova senha', `
-    <p class="note">Defina a senha que você vai usar no celular e no computador para abrir o Controle de Frota.</p>
+function formNovaSenha(msg, recoveryError, primeiro){
+  const body=abrir(primeiro?'Crie a sua senha':'Criar nova senha', `
+    <p class="note">${primeiro?'Você entrou com uma <b>senha provisória</b>. Crie agora a sua senha pessoal — só você vai saber.':'Defina a senha que você vai usar no celular e no computador para abrir o Controle de Frota.'}</p>
     ${recoveryError?`<div class="err-box">${esc(recoveryError)}</div>`:''}
     ${msg?`<div class="err-box">${esc(msg)}</div>`:''}
     ${Cloud.getUser()?`<form id="fNova">
@@ -1556,8 +1582,8 @@ function formNovaSenha(msg, recoveryError){
   const f=$('#fNova',body); if(!f) return;
   f.onsubmit=async e=>{
     e.preventDefault();
-    if(f.p1.value!==f.p2.value){ formNovaSenha('As senhas não coincidem.'); return; }
-    if(f.p1.value.length<8){ formNovaSenha('A senha deve ter pelo menos 8 caracteres.'); return; }
+    if(f.p1.value!==f.p2.value){ formNovaSenha('As senhas não coincidem.',null,primeiro); return; }
+    if(f.p1.value.length<8){ formNovaSenha('A senha deve ter pelo menos 8 caracteres.',null,primeiro); return; }
     const btn=f.querySelector('button[type=submit]'); btn.disabled=true;
     try{
       await Cloud.changePassword(f.p1.value);
@@ -1565,7 +1591,7 @@ function formNovaSenha(msg, recoveryError){
       fechar(); toast('Senha criada ✔ Sincronizando…');
       renderCloudBtn(); renderTabs();
       await Cloud.syncNow(); await refresh(); mostrarBanner(); notificar();
-    }catch(err){ formNovaSenha('Não foi possível salvar: '+(err.message||err)); }
+    }catch(err){ formNovaSenha('Não foi possível salvar: '+(err.message||err),null,primeiro); }
   };
 }
 function formSenha(msg){
@@ -1654,7 +1680,7 @@ $('#btnValores').onclick=()=>{ if(!(window.Cloud&&Cloud.isAdmin&&Cloud.isAdmin()
     onPasswordRecovery:()=>{ renderCloudBtn(); renderValoresBtn(); $('#tabs').innerHTML=''; renderLoginScreen(); formNovaSenha(); },
     onValoresLocked:()=>{ renderValoresBtn(); refresh(); },
     onPermissaoNegada:(n)=>{ toast(`${n} alteraç${n>1?'ões':'ão'} não permitida${n>1?'s':''}: só o administrador altera registros já lançados.`,5000); refresh(); },
-    onAuthChanged:async(sess)=>{ renderCloudBtn(); renderValoresBtn(); if(Cloud.isRecovery()){ $('#tabs').innerHTML=''; renderLoginScreen(); formNovaSenha(); return; } if(sess){ await Cloud.syncNow(); await refresh(); mostrarBanner(); } else if(Cloud.isEnabled()){ renderLoginScreen(); } }
+    onAuthChanged:async(sess)=>{ renderCloudBtn(); renderValoresBtn(); if(Cloud.isRecovery()){ $('#tabs').innerHTML=''; renderLoginScreen(); formNovaSenha(); return; } if(sess){ await Cloud.syncNow(); await refresh(); mostrarBanner(); if(Cloud.precisaTrocarSenha()) formNovaSenha(null,null,true); } else if(Cloud.isEnabled()){ renderLoginScreen(); } }
   }) : {enabled:false};
   renderCloudBtn(); renderValoresBtn();
   if(cloud.enabled && cloud.recovery){

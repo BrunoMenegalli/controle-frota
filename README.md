@@ -53,3 +53,10 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 
 - **Assistente:** lança e corrige equipamentos, documentos, revisões, OS, recibos, compras e saídas. Não vê custos, não finaliza OS, não altera OS finalizada e não exclui nada.
 - Regras no banco em `supabase/papel-assistente.sql` (já aplicado). Em **Gerenciar acessos** dá para liberar como Membro ou Assistente.
+
+## v2.7.0 — Acessos pelo celular com senha provisória
+- Menu › 👥 Gerenciar acessos: **Adicionar pessoa** gera uma senha provisória (sem depender de e-mail) e oferece **Enviar pelo WhatsApp** / **Copiar**.
+- E-mail opcional: sem e-mail, o login vira um apelido do e-mail do administrador (ex.: `bruno+nome@...`).
+- Cada membro/assistente tem **🔑 Nova senha provisória** (a antiga deixa de valer). Senha de administrador não se troca por aqui.
+- No primeiro acesso com senha provisória o app obriga a pessoa a criar a própria senha.
+- Bloquear / Desbloquear continuam iguais.
