@@ -17,9 +17,12 @@ const CATS = {
   gerador:{nome:'Gerador', grupo:'fabrica'},
   bomba:{nome:'Bomba de vácuo', grupo:'fabrica'},
   compressor:{nome:'Compressor', grupo:'fabrica'},
+  preparacao:{nome:'Preparação de massa (misturador / laminador)', grupo:'fabrica'},
   maromba:{nome:'Maromba / extrusora', grupo:'fabrica'},
   prensa:{nome:'Prensas / automação', grupo:'fabrica'},
   transportador:{nome:'Correias / alimentadores / redutores', grupo:'fabrica'},
+  secador:{nome:'Secador', grupo:'fabrica'},
+  forno:{nome:'Forno', grupo:'fabrica'},
   fabrica:{nome:'Outro equipamento da fábrica', grupo:'fabrica'},
 };
 const isFab = (m)=> (CATS[m.categoria]||{}).grupo==='fabrica';
@@ -86,6 +89,8 @@ function docsPadrao(cat){
   if(cat==='semireboque') n=['Licenciamento / CRLV','Seguro','IPVA','ANTT / RNTRC','AET (Autorização Especial de Trânsito)','Revisão preventiva (freios e rolamentos)'];
   else if(cat==='caminhao') n=['Licenciamento / CRLV','Seguro','IPVA','Tacógrafo (aferição)','ANTT / RNTRC','AET (Autorização Especial de Trânsito)','Troca de óleo','Revisão preventiva'];
   else if(veic) n=['Licenciamento / CRLV','Seguro','IPVA','Troca de óleo','Revisão preventiva'];
+  else if(cat==='forno') n=['Limpeza dos canais de exaustão','Aferição dos termopares e indicadores','Revisão de portas, abóbada e paredes'];
+  else if(cat==='secador') n=['Revisão de ventiladores e exaustores','Lubrificação (rolamentos e correias)','Revisão preventiva'];
   else if((CATS[cat]||{}).grupo==='fabrica') n= ['gerador','compressor','bomba'].includes(cat) ? ['Troca de óleo','Troca de filtros','Revisão preventiva'] : ['Troca de óleo / lubrificação','Revisão preventiva','NR-12 / proteções'];
   else n=['Revisão preventiva','Troca de óleo','NR-12 / inspeção de segurança'];
   return n.map(nome=>({id:uid(), nome, vence:'', prox:null, override:'', obs:''}));
@@ -110,6 +115,8 @@ const CHECKLISTS = {
 CHECKLISTS.outro = [...CK_LINHA_AMARELA,...CK_SEG_MAQ];
 const CK_FAB = ['Nível e vazamentos de óleo','Filtros','Correias e polias','Rolamentos (ruído, vibração, temperatura)','Lubrificação / graxeiros','Motor elétrico e painel','Fixações e parafusos','Proteções e segurança (NR-12)','Limpeza do equipamento'];
 for(const k of Object.keys(CATS)) if(CATS[k].grupo==='fabrica') CHECKLISTS[k]=CK_FAB;
+CHECKLISTS.forno=['Canais de exaustão limpos','Termopares e indicadores funcionando','Portas e vedação','Abóbada e paredes (trincas)','Fornalhas / alimentação de serragem','Limpeza da área'];
+CHECKLISTS.secador=['Ventiladores e exaustores','Correias e rolamentos','Portas e vedação','Trilhos e vagonetas','Motor elétrico e painel','Limpeza'];
 
 /* ---------- IndexedDB ---------- */
 let dbp;
@@ -358,7 +365,7 @@ function chipsDono(){
 function ligarChips(root, rerender){
   root.querySelectorAll('.chip[data-dono]').forEach(b=>b.onclick=()=>{ filtroDono=b.dataset.dono; localStorage.setItem('frota.filtroDono',filtroDono); rerender(); });
 }
-const ICONE_CAT={gerador:'⚡', bomba:'🌀', compressor:'💨', maromba:'⚙️', prensa:'🧱', transportador:'🔄', fabrica:'🏭'};
+const ICONE_CAT={forno:'🔥', secador:'🌬️', preparacao:'⚙️', gerador:'⚡', bomba:'🌀', compressor:'💨', maromba:'⚙️', prensa:'🧱', transportador:'🔄', fabrica:'🏭'};
 const iconeSemFoto=(m)=> ICONE_CAT[m.categoria] || (m.nome||'?').slice(0,2).toUpperCase();
 function cardHTML(m){
   const sit=situacaoDe(m), dono=donoDe(m);
