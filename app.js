@@ -1,6 +1,6 @@
 'use strict';
 /* BM Sistemas — Controle de Frota — PWA offline. Dados ficam no aparelho (IndexedDB). */
-const APP_VERSION = '2.6.0';
+const APP_VERSION = '3.5.0';
 const MAX_PX = 1280, JPEG_Q = 0.8;
 
 /* Categorias: definem campos (série x chassi/placa), itens de vencimento e checklist da OS */
@@ -1873,5 +1873,20 @@ $('#btnValores').onclick=()=>{ if(!(window.Cloud&&Cloud.isAdmin&&Cloud.isAdmin()
     if(cloud.enabled && Cloud.precisaTrocarSenha && Cloud.precisaTrocarSenha()) formNovaSenha(null,null,true);
   }
   if(navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(()=>{});
-  if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
+  if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).catch(()=>{});
+  verificarVersao(); document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') verificarVersao(); });
 })();
+/* Aviso de versão nova: compara com version.txt do servidor (sem cache) */
+let _avisoVersao=false;
+async function verificarVersao(){
+  try{
+    const v=(await (await fetch('version.txt?t='+Date.now(),{cache:'no-store'})).text()).trim();
+    if(!v || v===APP_VERSION || _avisoVersao) return;
+    _avisoVersao=true;
+    const d=document.createElement('div'); d.className='upd-bar';
+    d.style.cssText='position:fixed;left:12px;right:12px;bottom:14px;z-index:9999;background:#14284b;color:#fff;border-radius:12px;padding:12px 14px;display:flex;gap:10px;align-items:center;box-shadow:0 6px 20px rgba(0,0,0,.35);font-size:15px';
+    d.innerHTML=`<span style="flex:1">🔄 Nova versão disponível (${v})</span><button style="background:#f2b705;color:#111;border:0;border-radius:8px;padding:8px 12px;font-weight:700">Atualizar</button>`;
+    d.querySelector('button').onclick=async()=>{ try{ const reg=await navigator.serviceWorker?.getRegistration(); await reg?.update(); const ks=await caches.keys(); await Promise.all(ks.map(k=>caches.delete(k))); }catch(_){} location.reload(); };
+    document.body.appendChild(d);
+  }catch(_){}
+}
