@@ -1,6 +1,6 @@
 'use strict';
 /* BM Sistemas — Controle de Frota — PWA offline. Dados ficam no aparelho (IndexedDB). */
-const APP_VERSION = '3.6.2';
+const APP_VERSION = '3.7.0';
 const MAX_PX = 1280, JPEG_Q = 0.8;
 
 /* Categorias: definem campos (série x chassi/placa), itens de vencimento e checklist da OS */
@@ -9,6 +9,7 @@ const CATS = {
   escavadeira:{nome:'Escavadeira', grupo:'maquina'},
   esteira:{nome:'Trator de esteira', grupo:'maquina'},
   empilhadeira:{nome:'Empilhadeira', grupo:'maquina'},
+  trator:{nome:'Trator agrícola', grupo:'maquina'},
   pickup:{nome:'Picape / utilitário', grupo:'veiculo'},
   caminhao:{nome:'Caminhão', grupo:'veiculo'},
   semireboque:{nome:'Semi-reboque / prancha', grupo:'veiculo'},
@@ -586,6 +587,7 @@ async function renderMaquina(m){
       <button class="btn pri" id="bOS">📋 Nova Ordem de Serviço</button>
       ${podeLancar()?`<button class="btn dark mt8" id="bRecibo">🧾 Novo recibo de pagamento</button>
       <button class="btn ghost mt8" id="bDocsArq">📁 Documentos anexados (garantias e comprovantes)</button>
+      <button class="btn ghost mt8" id="bEtqM">🏷️ Etiqueta de próxima revisão</button>
       <button class="btn ghost mt8" id="bNova">＋ Registro rápido de revisão</button>`:`<p class="note">Você pode abrir Ordens de Serviço. Depois de lançada, a OS só pode ser alterada e finalizada pelo administrador.</p>`}
       <h3 class="sec">Dados do equipamento ${podeLancar()?`<button class="lnk" id="bEdD">✎ editar</button>`:''}</h3>
       <dl class="kv">
@@ -614,7 +616,7 @@ async function renderMaquina(m){
         a.src==='arq' && souAdmin() ? async()=>{ const atual=await getOne('maquinas',m.id)||m; await saveRecord('maquinas',{...atual, arquivos:(atual.arquivos||[]).filter(x=>x.id!==a.id)}); fechar(); toast('Arquivo removido'); await loadMaquinas(); selecionar(m.id); } : null); });
   }
   $('#bOS').onclick=()=>formOS(m);
-  if(podeLancar()){ $('#bNova').onclick=()=>formRevisao(m); $('#bRecibo').onclick=()=>formRecibo(m); $('#bDocsArq').onclick=()=>listaArquivos(m); $('#bEditM').onclick=()=>formMaquina(m); $('#bEdD').onclick=()=>formMaquina(m); }
+  if(podeLancar()){ $('#bNova').onclick=()=>formRevisao(m); $('#bRecibo').onclick=()=>formRecibo(m); $('#bDocsArq').onclick=()=>listaArquivos(m); $('#bEtqM').onclick=()=>formEtiquetaEquip(m); $('#bEditM').onclick=()=>formMaquina(m); $('#bEdD').onclick=()=>formMaquina(m); }
   main.querySelectorAll('#hist .item').forEach(b=>b.onclick=async()=>{ const r=await getOne('revisoes',b.dataset.id); if(r && r.tipo==='os') detalheOS(m,r); else if(r && r.tipo==='recibo') detalheRecibo(m,r); else if(r && r.tipo==='saida') detalheMov(r); else detalhe(m,r); });
 }
 function itemRev(m,r){
@@ -1515,6 +1517,7 @@ function menu(){
     ${cloudHtml}
     <button class="btn ghost" id="mHome">🏠 Todos os equipamentos</button>
     <button class="btn ghost" id="mAl">⚠️ Alertas de vencimento</button>
+    ${podeLancar()?`<button class="btn ghost" id="mEtq">🏷️ Etiquetas (Zebra)</button>`:''}
     ${podeLancar()?`<button class="btn ghost" id="mAdd">＋ Adicionar equipamento</button>`:''}
     ${souAdmin()?`<button class="btn ghost" id="mExp">⬇️ Exportar backup (arquivo)</button>
     <button class="btn ghost" id="mImp">⬆️ Importar backup</button>`:''}
@@ -1525,6 +1528,7 @@ function menu(){
   </div>`);
   $('#mHome',body).onclick=()=>{ fechar(); selecionar('__home'); };
   $('#mAl',body).onclick=()=>{ fechar(); selecionar('__alertas'); };
+  if($('#mEtq',body)) $('#mEtq',body).onclick=()=>formCentralEtiquetas();
   if(podeLancar()) $('#mAdd',body).onclick=()=>formMaquina();
   if(souAdmin()){
   $('#mExp',body).onclick=()=>{ fechar(); exportar(); };
@@ -1861,6 +1865,10 @@ $('#btnCloud').onclick=()=>{ if(!window.Cloud||!Cloud.isEnabled()) return; if(Cl
 $('#btnValores').onclick=()=>{ if(!(window.Cloud&&Cloud.isAdmin&&Cloud.isAdmin())) return; if(valoresLiberados()){ Cloud.lockValores(); toast('Valores ocultos'); } else formDesbloquearValores(); };
 (async()=>{
   try{ await seed(); await migrar(); await loadMaquinas(); await calcAlertas(); }catch(e){ $('#main').innerHTML=`<div class="wrap"><div class="empty">Não foi possível abrir o banco de dados do navegador.<br>${esc(e)}</div></div>`; return; }
+  const abreEq=()=>{ const e=(location.hash.match(/[#&]eq=([A-Za-z0-9_.~%-]+)/)||[])[1]; if(!e) return false;
+    try{ localStorage.setItem('frota.atual',decodeURIComponent(e)); history.replaceState({},document.title,location.pathname+location.search); }catch(_){} return true; };
+  abreEq();   // QR da etiqueta do equipamento
+  window.addEventListener('hashchange',()=>{ if(abreEq()){ atual=localStorage.getItem('frota.atual'); renderTabs(); renderMain(); } });
   const saved=localStorage.getItem('frota.atual');
   atual = (saved==='__home'||saved==='__alertas'||saved==='__docs'||saved==='__fab'||saved==='__almox'||maquinas.some(m=>m.id===saved)) ? saved : '__home';
   const cloud = window.Cloud ? await Cloud.init({

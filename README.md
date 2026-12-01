@@ -54,6 +54,13 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 - **Assistente:** lança e corrige equipamentos, documentos, revisões, OS, recibos, compras e saídas. Não vê custos, não finaliza OS, não altera OS finalizada e não exclui nada.
 - Regras no banco em `supabase/papel-assistente.sql` (já aplicado). Em **Gerenciar acessos** dá para liberar como Membro ou Assistente.
 
+## v3.7.0 — Central de etiquetas (Zebra)
+
+- **Etiqueta de próxima revisão** do equipamento: serviço, data e leitura da próxima, com QR code que abre o equipamento no sistema. Pode guardar a próxima revisão no cadastro (entra nos alertas).
+- **Etiqueta de identificação** com texto livre (título e até 3 linhas), sem cadastrar nada; código opcional vira QR e código de barras.
+- Dois tamanhos de rolo: **100 × 150 mm** e **50 × 25 mm**, em PDF ou ZPL. Vale também para os itens do almoxarifado.
+- Menu ⋮ → *Etiquetas (Zebra)* e botão na tela do equipamento. Nova categoria *Trator agrícola*.
+
 ## v3.6.2 — Aviso de vencimento com 30 dias
 
 Itens com data passam a aparecer como "Vence em breve" 30 dias antes (eram 15).
