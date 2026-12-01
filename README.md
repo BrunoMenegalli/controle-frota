@@ -54,6 +54,10 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 - **Assistente:** lança e corrige equipamentos, documentos, revisões, OS, recibos, compras e saídas. Não vê custos, não finaliza OS, não altera OS finalizada e não exclui nada.
 - Regras no banco em `supabase/papel-assistente.sql` (já aplicado). Em **Gerenciar acessos** dá para liberar como Membro ou Assistente.
 
+## v3.3.0 — Botões de documentos anexados
+- No equipamento, ao lado de "Novo recibo": **📁 Documentos anexados (garantias e comprovantes)**.
+- Na OS, ao lado de "Gerar recibo desta OS": **📁 Documentos desta OS**. Mostra primeiro os vinculados à OS e depois os do veículo, e permite anexar já vinculado à OS.
+
 ## v3.2.0 — Assistente vê total acumulado, OS fechadas e documentos
 - Assistente vê o **Total gasto** acumulado de cada equipamento (só a soma; preços de peças e mão de obra continuam ocultos). Vem da função `frota_totais_por_maquina()` no servidor.
 - Assistente consulta OS finalizadas sem poder alterar ou excluir.

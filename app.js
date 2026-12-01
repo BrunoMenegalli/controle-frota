@@ -474,14 +474,33 @@ function arquivosDe(m, regs){
   if(valoresLiberados()) (regs||[]).forEach(r=>(r.notasFiscais||[]).forEach((nf,i)=>out.push({src:'nf', id:r.id+'#'+i, titulo:`Nota fiscal ${i+1} — ${r.tipo==='os'?'OS '+pad4(r.numero):dataBR(r.data)}`, cat:'Nota fiscal / cupom', data:r.data||'', ref:nf, tipo:'image/jpeg', revisaoId:r.id})));
   return out.sort((a,b)=>(b.data||'').localeCompare(a.data||''));
 }
-function formArquivo(m, regs){
+async function listaArquivos(m, osRef){
+  const regs=(await revsOf(m.id)).map(recVis);
+  let arqs=arquivosDe(m, regs).filter(a=>souAdmin() || !CAT_FIN.includes(a.cat));
+  let titulo='Documentos — '+m.nome;
+  if(osRef){
+    const daOS=arqs.filter(a=>a.revisaoId===osRef.id);
+    titulo=`Documentos da OS ${pad4(osRef.numero)}`;
+    const resto=arqs.filter(a=>a.revisaoId!==osRef.id);
+    arqs=[...daOS, ...resto.map(a=>({...a, outro:true}))];
+  }
+  const linha=(a,i)=>`<button class="item" data-la="${i}"><div class="th th-os">${/pdf/.test(a.tipo||'')?'📄':'🖼️'}</div>
+    <div class="meta"><b>${esc(a.titulo)}</b><span>${esc(a.cat)}${a.data?' · '+dataBR(a.data):''}${a.outro?' · do veículo':''}</span></div></button>`;
+  const body=abrir(titulo, `
+    <div class="list">${arqs.length?arqs.map(linha).join(''):`<div class="empty">Nenhum documento anexado${souAdmin()?' ainda.':'.'}</div>`}</div>
+    ${souAdmin()?`<button class="btn ghost mt8" id="laAdd">＋ Anexar documento${osRef?' a esta OS':''}</button>`:''}
+    <p class="note">Garantias, documentos do veículo e certificados aparecem para a equipe. Comprovantes de pagamento, notas, recibos e orçamentos aparecem só para o administrador.</p>`);
+  body.querySelectorAll('[data-la]').forEach(b=>b.onclick=()=>{ const a=arqs[+b.dataset.la]; if(a) abrirArquivo(a.ref, a.nome, a.tipo, a.titulo+' — '+m.nome, `${a.cat}-${m.nome}-${a.data||''}`); });
+  const add=$('#laAdd',body); if(add) add.onclick=()=>formArquivo(m, regs, osRef&&osRef.id);
+}
+function formArquivo(m, regs, preRev){
   const oss=(regs||[]).filter(r=>r.tipo==='os'||r.tipo==='recibo'||r.tipo==='revisao'||!r.tipo);
   const body=abrir('Adicionar arquivo — '+m.nome, `
     <form id="fArq" class="stack">
       <label class="f"><span>Tipo</span><select class="in" name="cat">${CAT_ARQ.map(c=>`<option>${esc(c)}</option>`).join('')}</select></label>
       <label class="f"><span>Descrição</span><input class="in" name="desc" placeholder="Ex.: PIX para-brisa — Globo Parabrisas"></label>
       <label class="f"><span>Data</span><input class="in" type="date" name="data" value="${hoje()}"></label>
-      <label class="f"><span>Vincular a (opcional)</span><select class="in" name="rev"><option value="">— nenhum —</option>${oss.map(r=>`<option value="${esc(r.id)}">${r.tipo==='os'?'OS '+pad4(r.numero):r.tipo==='recibo'?'Recibo '+pad4(r.numero):'Revisão'} · ${dataBR(r.data)}</option>`).join('')}</select></label>
+      <label class="f"><span>Vincular a (opcional)</span><select class="in" name="rev"><option value="">— nenhum —</option>${oss.map(r=>`<option value="${esc(r.id)}"${preRev===r.id?' selected':''}>${r.tipo==='os'?'OS '+pad4(r.numero):r.tipo==='recibo'?'Recibo '+pad4(r.numero):'Revisão'} · ${dataBR(r.data)}</option>`).join('')}</select></label>
       <label class="f"><span>Arquivo(s) — PDF ou foto, até 10 MB cada</span><input class="in" type="file" name="arq" accept="application/pdf,image/*" multiple required></label>
       <button class="btn pri" type="submit">💾 Salvar arquivo</button>
       <p class="note">Fica guardado no equipamento para consulta e reimpressão. Comprovantes, notas, recibos e orçamentos: só o administrador vê. Garantias, documentos e outros: o assistente também vê (sem alterar).</p>
@@ -554,6 +573,7 @@ async function renderMaquina(m){
       </div>
       <button class="btn pri" id="bOS">📋 Nova Ordem de Serviço</button>
       ${podeLancar()?`<button class="btn dark mt8" id="bRecibo">🧾 Novo recibo de pagamento</button>
+      <button class="btn ghost mt8" id="bDocsArq">📁 Documentos anexados (garantias e comprovantes)</button>
       <button class="btn ghost mt8" id="bNova">＋ Registro rápido de revisão</button>`:`<p class="note">Você pode abrir Ordens de Serviço. Depois de lançada, a OS só pode ser alterada e finalizada pelo administrador.</p>`}
       <h3 class="sec">Dados do equipamento ${podeLancar()?`<button class="lnk" id="bEdD">✎ editar</button>`:''}</h3>
       <dl class="kv">
@@ -581,7 +601,7 @@ async function renderMaquina(m){
         a.src==='arq' && souAdmin() ? async()=>{ const atual=await getOne('maquinas',m.id)||m; await saveRecord('maquinas',{...atual, arquivos:(atual.arquivos||[]).filter(x=>x.id!==a.id)}); fechar(); toast('Arquivo removido'); await loadMaquinas(); selecionar(m.id); } : null); });
   }
   $('#bOS').onclick=()=>formOS(m);
-  if(podeLancar()){ $('#bNova').onclick=()=>formRevisao(m); $('#bRecibo').onclick=()=>formRecibo(m); $('#bEditM').onclick=()=>formMaquina(m); $('#bEdD').onclick=()=>formMaquina(m); }
+  if(podeLancar()){ $('#bNova').onclick=()=>formRevisao(m); $('#bRecibo').onclick=()=>formRecibo(m); $('#bDocsArq').onclick=()=>listaArquivos(m); $('#bEditM').onclick=()=>formMaquina(m); $('#bEdD').onclick=()=>formMaquina(m); }
   main.querySelectorAll('#hist .item').forEach(b=>b.onclick=async()=>{ const r=await getOne('revisoes',b.dataset.id); if(r && r.tipo==='os') detalheOS(m,r); else if(r && r.tipo==='recibo') detalheRecibo(m,r); else if(r && r.tipo==='saida') detalheMov(r); else detalhe(m,r); });
 }
 function itemRev(m,r){
@@ -892,10 +912,12 @@ function detalheOS(m,r){
       <button class="btn ${souAdmin()&&!r.aprovadoEm?'ghost':'pri'}" id="bPDF">📄 Gerar PDF</button>
       <button class="btn dark" id="bShare">📤 Compartilhar resumo</button>
       <button class="btn ghost" id="bRecOS">🧾 Gerar recibo de pagamento desta OS</button>
+      <button class="btn ghost" id="bDocsOS">📁 Documentos desta OS (garantia e comprovantes)</button>
       <div class="btn-row"><button class="btn ghost" id="bEdit">✎ Editar</button><button class="btn danger" id="bDel">🗑️ Excluir</button></div>
     </div>`);
   body.querySelectorAll('.gallery img').forEach(i=>i.onclick=()=>verFoto(i.src));
   $('#bPDF',body).onclick=()=>pdfOS(m,r);
+  if($('#bDocsOS',body)) $('#bDocsOS',body).onclick=()=>listaArquivos(m, r);
   if($('#bAprovar',body)) $('#bAprovar',body).onclick=()=>formAprovarOS(m,r);
   if(!podeLancar()){ body.querySelector('#bRecOS')?.remove(); body.querySelector('#bEdit')?.closest('.btn-row')?.remove(); }
   else if(!souAdmin()){ body.querySelector('#bDel')?.remove(); if(r.aprovadoEm) body.querySelector('#bEdit')?.remove(); }
