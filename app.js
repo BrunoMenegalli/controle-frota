@@ -1,6 +1,6 @@
 'use strict';
 /* BM Sistemas — Controle de Frota — PWA offline. Dados ficam no aparelho (IndexedDB). */
-const APP_VERSION = '3.8.0';
+const APP_VERSION = '3.8.1';
 const MAX_PX = 1280, JPEG_Q = 0.8;
 
 /* Categorias: definem campos (série x chassi/placa), itens de vencimento e checklist da OS */
@@ -62,8 +62,8 @@ const DEFAULT_MACHINES = [
    descricao:'Toyota Hilux STD, branca, cabine simples. Controle por hodômetro.', credito:null},
   {id:'f250', nome:'F-250 XL 2010', tipo:'Picape • Branca • 4x4', categoria:'pickup', ano:'2010', medidor:'km', foto:'img/f250-bm.jpg',
    descricao:'Ford F-250 XL ano 2010, branca, 4x4. Controle por hodômetro.', credito:null},
-  {id:'jcb-426ex', nome:'JCB 426EX', tipo:'Pá carregadeira', categoria:'carregadeira', medidor:'h', foto:'img/jcb-426ex-bm.jpg',
-   descricao:'Pá carregadeira JCB 426EX. Controle por horímetro.', credito:null},
+  {id:'jcb-426ex', nome:'JCB 426ZX', tipo:'Pá carregadeira', categoria:'carregadeira', medidor:'h', foto:'img/jcb-426ex-bm.jpg',
+   descricao:'Pá carregadeira de rodas JCB 426ZX. Controle por horímetro.', credito:null},
   {id:'axor-2644', nome:'Axor 2644', tipo:'Cavalo mecânico', categoria:'caminhao', medidor:'km', foto:'img/axor-2644-bm.jpg',
    descricao:'Caminhão trator (cavalo mecânico) Mercedes-Benz Axor 2644. Controle por hodômetro.', credito:null},
   {id:'prancha-pastri', nome:'Prancha Pastre', tipo:'SR/PASTRE SRCT P2E • Semirreboque prancha • 2 eixos', categoria:'semireboque', medidor:'km', foto:'img/semi-reboque-prancha.jpg',
@@ -1854,8 +1854,8 @@ function creditos(){
   abrir('Sobre', `<div class="block"><b>BM Sistemas — Controle de Frota</b> v${APP_VERSION}<br>Ordens de serviço com checklist, assinatura e PDF; revisões com fotos, horímetro/hodômetro, mecânico e custos; documentos e alertas de vencimento. Funciona offline.</div>
     <div class="block"><small>Onde ficam os dados</small>Com a <b>nuvem ligada</b> (login no app), os registros, fotos e assinaturas sincronizam entre o celular e o computador. Sem login, tudo continua só neste aparelho — faça <b>Exportar backup</b> com frequência.</div>
     <h3 class="sec">Créditos das fotos (Wikimedia Commons)</h3>
-    <ul class="credits">${DEFAULT_MACHINES.filter(m=>m.credito).map(m=>`<li><b>${esc(m.nome)}</b>${m.credito.aprox?' <span class="pill prox">aproximada</span>':''}: ${esc(m.credito.autor)} — ${esc(m.credito.licenca)}. ${esc(m.credito.obs)} <a href="${esc(m.credito.url)}" target="_blank" rel="noopener">Ver original</a></li>`).join('')}<li><b>W20E</b>, <b>Saveiro quadrada</b>, <b>Hilux STD</b>, <b>F-250 XL 2010</b>, <b>JCB 426EX</b> e <b>Axor 2644</b>: foto própria (BM Sistemas).</li></ul>
-    <p class="note">Fotos marcadas como <b>aproximada</b> são ilustrativas — troque pela foto real no ✎ de cada equipamento. Licenças CC BY / CC BY-SA exigem atribuição.</p>
+    <ul class="credits">${maquinas.filter(m=>m.credito&&m.credito.url).sort((a,b)=>String(a.nome).localeCompare(String(b.nome),'pt-BR')).map(m=>`<li><b>${esc(m.nome)}</b>${m.credito.aprox?' <span class="pill prox">aproximada</span>':''}: ${esc(m.credito.autor||'autor não informado')} — ${esc(m.credito.licenca||'')}. ${esc(m.credito.obs||'')} <a href="${esc(m.credito.url)}" target="_blank" rel="noopener">Ver original</a></li>`).join('')}${(()=>{ const pr=maquinas.filter(m=>typeof m.foto==='string'&&/-bm\.(jpe?g|png)$/.test(m.foto)).map(m=>`<b>${esc(m.nome)}</b>`); return pr.length?`<li>${pr.join(', ')}: foto própria (BM Sistemas).</li>`:''; })()}</ul>
+    <p class="note">As fotos do Wikimedia Commons são <b>ilustrativas</b> e foram redimensionadas: mostram o mesmo modelo, não o equipamento da frota. As marcadas como <b>aproximada</b> são de modelo ou fabricante parecido. Troque pela foto real no ✎ de cada equipamento. Licenças CC BY / CC BY-SA exigem atribuição.</p>
     <p class="note">PDF gerado com jsPDF (licença MIT), incluído no app para funcionar offline.</p>`);
 }
 

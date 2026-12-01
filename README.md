@@ -54,6 +54,11 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 - **Assistente:** lança e corrige equipamentos, documentos, revisões, OS, recibos, compras e saídas. Não vê custos, não finaliza OS, não altera OS finalizada e não exclui nada.
 - Regras no banco em `supabase/papel-assistente.sql` (já aplicado). Em **Gerenciar acessos** dá para liberar como Membro ou Assistente.
 
+## v3.8.1 — Créditos das fotos por equipamento
+
+- **Menu › Sobre e créditos das fotos** passou a listar o crédito de toda foto ilustrativa gravada em um equipamento (autor, licença e link do original), e não só as dos equipamentos padrão.
+- O equipamento padrão **JCB 426ZX** teve o nome corrigido conforme a plaqueta (antes aparecia como 426EX).
+
 ## v3.8.0 — Impressão direta na Zebra (USB)
 
 - Botão **Imprimir na Zebra (USB)** nas etiquetas: no Chrome/Edge do computador, a etiqueta vai direto pelo cabo, sem janela de impressão nem escolha de papel. Na primeira vez o navegador pergunta qual impressora usar.

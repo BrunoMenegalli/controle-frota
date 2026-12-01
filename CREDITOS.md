@@ -13,6 +13,8 @@ Todas as fotos foram redimensionadas para ~800 px. As marcadas como **aproximada
 | Komatsu D50A | https://commons.wikimedia.org/wiki/File:Da-Nang_Vietnam_KOMATSU-D60A-bulldozer-01.jpg | CEphoto, Uwe Aranas | CC BY-SA 3.0 | **Aproximada**: Komatsu D60A, mesma geração, um pouco maior |
 | Komatsu D51EX-22 | https://commons.wikimedia.org/wiki/File:Komatsu_D51px-20180420-RM-161126.jpg | Ermell | CC BY-SA 4.0 | **Aproximada**: Komatsu D51PX (mesma série D51) |
 
-W20E, Saveiro quadrada, Hilux STD, F-250 XL 2010, JCB 426EX e Axor 2644: foto própria (BM Sistemas), não vêm do Wikimedia.
+W20E, Saveiro quadrada, Hilux STD, F-250 XL 2010, JCB 426ZX e Axor 2644: foto própria (BM Sistemas), não vêm do Wikimedia.
+
+Fotos colocadas depois pelo app (veículos e máquinas cadastrados pelo usuário) ficam guardadas na nuvem do próprio usuário, com autor, licença e link do original gravados no equipamento. A lista completa aparece em *Menu → Sobre e créditos das fotos*.
 
 PDF: jsPDF 2.5.2 e jspdf-autotable 3.8.4 (licença MIT), incluídos em `lib/` para funcionar offline.
