@@ -414,7 +414,7 @@ window.Cloud = (() => {
     try {
       const u = new URL(location.href);
       ['code','token_hash','type','error','error_description','error_code'].forEach((k) => u.searchParams.delete(k));
-      const dropHash = /access_token=|refresh_token=|type=recovery|type=passwordrecovery/.test(location.hash || '');
+      const dropHash = /access_token=|refresh_token=|token_hash=|type=recovery|type=passwordrecovery/.test(location.hash || '');
       history.replaceState({}, document.title, u.pathname + u.search + (dropHash ? '' : (u.hash || '')));
     } catch (_) {}
   }
@@ -661,7 +661,7 @@ window.Cloud = (() => {
   async function adminAcesso(acao, payload) {
     const { data, error } = await sb.functions.invoke('gerenciar-acesso', { body: { acao, ...(payload || {}) } });
     const body = (data && typeof data === 'object') ? data : null;
-    const map = { admin_protegido: 'A senha do administrador só se troca em Menu › Alterar senha.', nome_obrigatorio: 'Informe o nome da pessoa.', not_admin: 'Apenas o administrador pode gerenciar acessos.', ultimo_admin: 'Não é possível bloquear o último administrador.', email_invalido: 'E-mail inválido.', nao_encontrado: 'Pessoa não encontrada.' };
+    const map = { acesso_bloqueado: 'Essa pessoa está bloqueada. Desbloqueie antes de gerar o link.', admin_protegido: 'A senha do administrador só se troca em Menu › Alterar senha.', nome_obrigatorio: 'Informe o nome da pessoa.', not_admin: 'Apenas o administrador pode gerenciar acessos.', ultimo_admin: 'Não é possível bloquear o último administrador.', email_invalido: 'E-mail inválido.', nao_encontrado: 'Pessoa não encontrada.' };
     if (body && body.ok === false) throw new Error(map[body.error] || body.error || 'Erro');
     if (error) throw new Error((body && (map[body.error] || body.error)) || error.message || 'Falha na função de acesso');
     return body;
@@ -703,6 +703,23 @@ window.Cloud = (() => {
     if (error) throw error;
     if (data && data.user && session) session = { ...session, user: data.user };
   }
+  async function resgatarConvite(token) {
+    if (!sb) throw new Error('Nuvem não configurada');
+    const { data, error } = await sb.functions.invoke('gerenciar-acesso', { body: { acao: 'resgatar', token } });
+    const body = (data && typeof data === 'object') ? data : null;
+    const map = { convite_invalido: 'Este link não é válido.', convite_usado: 'Este link já foi usado. Peça um novo ao administrador.', convite_expirado: 'Este link venceu. Peça um novo ao administrador.', acesso_bloqueado: 'Seu acesso está bloqueado. Fale com o administrador.' };
+    if (!body || body.ok === false) throw new Error((body && (map[body.error] || body.error)) || (error && error.message) || 'Falha ao abrir o link');
+    if (session) { try { await sb.auth.signOut({ scope: 'local' }); } catch (_) {} }
+    const { data: v, error: vErr } = await sb.auth.verifyOtp({ token_hash: body.token_hash, type: 'email' });
+    if (vErr) throw vErr;
+    session = v.session;
+    recovering = false;
+    await loadProfile();
+    startRealtime();
+    heartbeat(true);
+    await syncNow();
+    return session;
+  }
   function precisaTrocarSenha() {
     return !!(session && session.user && session.user.user_metadata && session.user.user_metadata.trocar_senha);
   }
@@ -723,6 +740,7 @@ window.Cloud = (() => {
     logout,
     changePassword,
     precisaTrocarSenha,
+    resgatarConvite,
     requestRecovery,
     finishRecovery,
     isRecovery: () => recovering,

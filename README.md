@@ -54,6 +54,11 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 - **Assistente:** lança e corrige equipamentos, documentos, revisões, OS, recibos, compras e saídas. Não vê custos, não finaliza OS, não altera OS finalizada e não exclui nada.
 - Regras no banco em `supabase/papel-assistente.sql` (já aplicado). Em **Gerenciar acessos** dá para liberar como Membro ou Assistente.
 
+## v2.8.0 — Acesso por link ou QR code
+- Gerenciar acessos › **📲 Link / QR de acesso**: gera um link pessoal (vale 3 dias, uso único) e mostra o QR code na tela.
+- A pessoa aponta a câmera (ou toca no link do WhatsApp), toca em **Entrar** e já cria a própria senha — sem digitar e-mail nem senha provisória.
+- Gerar um link novo cancela o anterior. Tabela `frota_convites` (só o servidor acessa; guarda apenas o hash do link).
+
 ## v2.7.0 — Acessos pelo celular com senha provisória
 - Menu › 👥 Gerenciar acessos: **Adicionar pessoa** gera uma senha provisória (sem depender de e-mail) e oferece **Enviar pelo WhatsApp** / **Copiar**.
 - E-mail opcional: sem e-mail, o login vira um apelido do e-mail do administrador (ex.: `bruno+nome@...`).

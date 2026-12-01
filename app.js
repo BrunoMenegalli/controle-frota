@@ -1499,7 +1499,8 @@ async function formAcessos(){
           `<div class="btn-row mt8">${ativo
             ? `<button type="button" class="btn danger" data-acao="bloquear" data-email="${esc(m.email)}">🚫 Bloquear</button>`
             : `<button type="button" class="btn ghost" data-acao="desbloquear" data-email="${esc(m.email)}">✅ Desbloquear</button>`}
-            ${m.role!=='admin'?`<button type="button" class="btn ghost" data-senha="${esc(m.email)}" data-nome="${esc(m.nome||m.email)}">🔑 Nova senha provisória</button>`:''}</div>`}
+            ${m.role!=='admin'&&ativo?`<button type="button" class="btn pri" data-link="${esc(m.email)}" data-nome="${esc(m.nome||m.email)}">📲 Link / QR de acesso</button>`:''}
+            ${m.role!=='admin'?`<button type="button" class="btn ghost" data-senha="${esc(m.email)}" data-nome="${esc(m.nome||m.email)}">🔑 Senha provisória</button>`:''}</div>`}
       </div>`;
     }).join('')||'<div class="empty">Ninguém cadastrado.</div>'}</div>
     <h3 class="sec">➕ Adicionar pessoa</h3>
@@ -1507,14 +1508,20 @@ async function formAcessos(){
       <label class="f"><span>Nome</span><input class="in" name="nome" required placeholder="Nome da pessoa"></label>
       <label class="f"><span>E-mail (opcional)</span><input class="in" type="email" name="email" placeholder="deixe em branco se a pessoa não tiver"></label>
       <label class="f"><span>Papel</span><select class="in" name="role"><option value="membro">Membro — só abre OS</option><option value="assistente">Assistente — lança e corrige, sem custos, não finaliza nem exclui</option></select></label>
-      <button class="btn pri" type="submit">🔑 Criar acesso com senha provisória</button>
-      <p class="note">O app gera uma senha provisória para você mandar no WhatsApp. No primeiro acesso a pessoa cria a senha dela. Sem e-mail, o login fica como um apelido do seu e-mail.</p>
+      <button class="btn pri" type="submit">📲 Criar acesso e gerar link / QR</button>
+      <p class="note">O app gera um link (e um QR code) para mandar no WhatsApp ou mostrar na tela. A pessoa toca, entra direto e cria a senha dela. O link vale por 3 dias e só funciona uma vez. Sem e-mail, o login fica como um apelido do seu e-mail.</p>
     </form>`;
   body.querySelectorAll('[data-acao]').forEach(b=>b.onclick=async()=>{
     const acao=b.dataset.acao, email=b.dataset.email;
     if(!confirm((acao==='bloquear'?'Bloquear o acesso de ':'Desbloquear ')+email+'?')) return;
     try{ await Cloud.adminAcesso(acao,{email}); toast(acao==='bloquear'?'Acesso bloqueado ✔':'Acesso liberado ✔'); formAcessos(); }
     catch(err){ toast(err.message||String(err)); }
+  });
+  body.querySelectorAll('[data-link]').forEach(b=>b.onclick=async()=>{
+    const email=b.dataset.link, nome=b.dataset.nome;
+    b.disabled=true; b.textContent='Gerando…';
+    try{ const r=await Cloud.adminAcesso('link_acesso',{email}); mostrarLinkAcesso(nome, r.email, r.link, r.expira); }
+    catch(err){ b.disabled=false; b.textContent='📲 Link / QR de acesso'; toast(err.message||String(err)); }
   });
   body.querySelectorAll('[data-senha]').forEach(b=>b.onclick=async()=>{
     const email=b.dataset.senha, nome=b.dataset.nome;
@@ -1527,10 +1534,47 @@ async function formAcessos(){
     e.preventDefault(); const f=e.target; const btn=f.querySelector('button[type=submit]'); btn.disabled=true; btn.textContent='Criando…';
     const nome=f.nome.value.trim();
     try{
-      const r=await Cloud.adminAcesso('liberar',{nome, email:f.email.value.trim(), role:f.role.value, modo:'senha'});
-      if(r.senha) mostrarCredencial(nome, r.email, r.senha);
-      else { toast(r.existia?'Essa pessoa já tinha conta: acesso liberado ✔ (use 🔑 Nova senha provisória se precisar)':'Acesso liberado ✔'); formAcessos(); }
-    }catch(err){ btn.disabled=false; btn.textContent='🔑 Criar acesso com senha provisória'; toast(err.message||String(err)); }
+      const r=await Cloud.adminAcesso('liberar',{nome, email:f.email.value.trim(), role:f.role.value, modo:'link'});
+      if(r.link) mostrarLinkAcesso(nome, r.email, r.link, r.expira);
+      else { toast('Acesso liberado ✔'); formAcessos(); }
+    }catch(err){ btn.disabled=false; btn.textContent='📲 Criar acesso e gerar link / QR'; toast(err.message||String(err)); }
+  };
+}
+function qrSvg(txt){
+  const m=QRLib.matrix(txt,'M'), n=m.length, q=4, N=n+2*q; let d='';
+  for(let i=0;i<n;i++) for(let j=0;j<n;j++) if(m[i][j]) d+=`M${j+q} ${i+q}h1v1h-1z`;
+  return `<svg viewBox="0 0 ${N} ${N}" width="240" height="240" shape-rendering="crispEdges" style="background:#fff;border-radius:8px"><path d="${d}" fill="#000"/></svg>`;
+}
+function mostrarLinkAcesso(nome, email, link, expira){
+  const ate=expira?new Date(expira).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'3 dias';
+  const msg=`Olá, ${nome}! Este é o seu acesso ao BM Sistemas (frota).\n\n👉 Toque no link para entrar:\n${link}\n\nDepois de entrar, crie a sua senha. Para deixar o app na tela inicial:\n• iPhone (Safari): Compartilhar ⬆️ › Adicionar à Tela de Início\n• Android (Chrome): ⋮ › Instalar app\n\nO link é pessoal, vale até ${ate} e só funciona uma vez.`;
+  const body=abrir('Acesso de '+nome, `
+    <div style="text-align:center">${qrSvg(link)}</div>
+    <p class="note" style="text-align:center">Peça para ${esc(nome)} apontar a <b>câmera do celular</b> para este QR code e tocar no link que aparecer.</p>
+    <div class="stack">
+      <button class="btn pri" id="bWa">💬 Enviar link pelo WhatsApp</button>
+      <button class="btn ghost" id="bCopia">📋 Copiar mensagem</button>
+      <button class="btn ghost" id="bVoltaAc">↩️ Voltar para acessos</button>
+    </div>
+    <p class="note">Login: <b>${esc(email)}</b> · Vale até <b>${esc(ate)}</b>, uma única vez. Gerar um link novo cancela o anterior.</p>`);
+  $('#bWa',body).onclick=()=>window.open('https://wa.me/?text='+encodeURIComponent(msg),'_blank');
+  $('#bCopia',body).onclick=async()=>{ try{ await navigator.clipboard.writeText(msg); toast('Mensagem copiada ✔'); }catch(_){ toast('Não deu para copiar'); } };
+  $('#bVoltaAc',body).onclick=()=>formAcessos();
+}
+function telaConvite(token, msg){
+  const u=Cloud.getUser();
+  const body=abrir('Bem-vindo ao BM Sistemas', `
+    <p class="note">Você recebeu um link de acesso ao controle de frota. Toque em <b>Entrar</b> para abrir o app e criar a sua senha.</p>
+    ${u?`<div class="err-box">Este aparelho está conectado como <b>${esc(u.email)}</b>. Ao entrar, essa conta sai deste aparelho.</div>`:''}
+    ${msg?`<div class="err-box">${esc(msg)}</div>`:''}
+    <button class="btn pri" id="bEntrarConv">🔓 Entrar</button>`);
+  $('#bEntrarConv',body).onclick=async e=>{
+    const b=e.target; b.disabled=true; b.textContent='Entrando…';
+    try{
+      await Cloud.resgatarConvite(token);
+      renderCloudBtn(); renderValoresBtn(); renderTabs(); await refresh();
+      formNovaSenha(null,null,true);
+    }catch(err){ telaConvite(token, err.message||String(err)); }
   };
 }
 function mostrarCredencial(nome, email, senha){
@@ -1683,7 +1727,12 @@ $('#btnValores').onclick=()=>{ if(!(window.Cloud&&Cloud.isAdmin&&Cloud.isAdmin()
     onAuthChanged:async(sess)=>{ renderCloudBtn(); renderValoresBtn(); if(Cloud.isRecovery()){ $('#tabs').innerHTML=''; renderLoginScreen(); formNovaSenha(); return; } if(sess){ await Cloud.syncNow(); await refresh(); mostrarBanner(); if(Cloud.precisaTrocarSenha()) formNovaSenha(null,null,true); } else if(Cloud.isEnabled()){ renderLoginScreen(); } }
   }) : {enabled:false};
   renderCloudBtn(); renderValoresBtn();
-  if(cloud.enabled && cloud.recovery){
+  const conv=(location.hash.match(/[#&]convite=([A-Za-z0-9_-]+)/)||[])[1];
+  if(conv){ try{ history.replaceState({},document.title,location.pathname+location.search); }catch(_){} }
+  if(cloud.enabled && conv){
+    $('#tabs').innerHTML=''; if(!cloud.session) renderLoginScreen(); else { renderTabs(); renderMain(); }
+    telaConvite(conv);
+  }else if(cloud.enabled && cloud.recovery){
     $('#tabs').innerHTML=''; renderLoginScreen(); formNovaSenha(null, cloud.recoveryError);
   }else if(cloud.enabled && !cloud.session){
     $('#tabs').innerHTML=''; renderLoginScreen(); formLogin();
@@ -1691,6 +1740,7 @@ $('#btnValores').onclick=()=>{ if(!(window.Cloud&&Cloud.isAdmin&&Cloud.isAdmin()
     renderTabs(); renderMain(); mostrarBanner();
     if(cloud.enabled) Cloud.syncNow();
     notificar();
+    if(cloud.enabled && Cloud.precisaTrocarSenha && Cloud.precisaTrocarSenha()) formNovaSenha(null,null,true);
   }
   if(navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(()=>{});
   if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
