@@ -354,14 +354,11 @@ function formEtiquetas(pre){
     <p class="note">Marque os itens e a quantidade de etiquetas. Cada etiqueta tem <b>QR code</b>, <b>código de barras (Code 128)</b>, código e descrição.</p>
     <input class="in" id="eBusca" type="search" placeholder="🔍 Filtrar">
     <div class="list mt8" id="eList"></div>
-    <label class="f mt8"><span>Tamanho do rolo</span><select class="in" id="eTam">${Object.entries(ETQ_TAM).map(([k,v])=>`<option value="${k}" ${etqTam()===k?'selected':''}>${v.nome}</option>`).join('')}</select></label>
     <div class="stack mt8">
       <button class="btn pri" id="ePdf">🖨️ Gerar PDF para imprimir</button>
       <button class="btn ghost" id="eZpl">⬇️ Baixar ZPL (envio direto à Zebra)</button>
     </div>
-    <p class="note">Na hora de imprimir o PDF: escolha a <b>ZDesigner ZD220</b>, o papel do <b>mesmo tamanho do rolo</b> e escala <b>100% / tamanho real</b> (sem "ajustar à página").</p>`);
-  $('#eTam',body).onchange=()=>etqSetTam($('#eTam',body).value);
-  const pequeno=()=>$('#eTam',body).value==='50x25';
+    <p class="note">Na hora de imprimir o PDF: escolha a <b>ZDesigner ZD220</b>, papel <b>100 × 150 mm</b> e escala <b>100% / tamanho real</b> (sem "ajustar à página").</p>`);
   const render=()=>{ const q=$('#eBusca',body).value.trim().toLowerCase();
     $('#eList',body).innerHTML=itens.filter(i=>!q||rotuloItem(i).toLowerCase().includes(q)).map(i=>`<div class="item etq"><label class="chk"><input type="checkbox" data-id="${esc(i.id)}" ${sel.has(i.id)?'checked':''}> <b>${esc(i.codigo)}</b> ${esc(i.nome)}</label>
       <input class="in sm" data-q="${esc(i.id)}" inputmode="numeric" value="${sel.get(i.id)||1}" style="width:64px;margin:0"></div>`).join('');
@@ -372,7 +369,6 @@ function formEtiquetas(pre){
   const lista=()=>[...sel.entries()].map(([id,qtd])=>({it:maquinas.find(m=>m.id===id), qtd})).filter(x=>x.it);
   $('#ePdf',body).onclick=async()=>{
     const l=lista(); if(!l.length){ toast('Marque pelo menos um item'); return; }
-    if(pequeno()) return entregaRotulos(l.map(({it,qtd})=>({r:rotuloDoItem(it),qtd})), '50x25', 'pdf');
     toast('Gerando etiquetas…',4000);
     let blob; try{ blob=await pdfEtiquetas(l); }catch(e){ alert('Não foi possível gerar: '+(e.message||e)); return; }
     const n=l.reduce((a,x)=>a+x.qtd,0), nome=`etiquetas-${hoje()}.pdf`, url=URL.createObjectURL(blob), file=new File([blob],nome,{type:'application/pdf'});
@@ -385,126 +381,159 @@ function formEtiquetas(pre){
   };
   $('#eZpl',body).onclick=()=>{
     const l=lista(); if(!l.length){ toast('Marque pelo menos um item'); return; }
-    if(pequeno()) return entregaRotulos(l.map(({it,qtd})=>({r:rotuloDoItem(it),qtd})), '50x25', 'zpl');
     const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([zplEtiquetas(l)],{type:'text/plain'})); a.download=`etiquetas-${hoje()}.zpl`;
     document.body.appendChild(a); a.click(); a.remove(); toast('Arquivo ZPL baixado');
   };
 }
 
-/* ---------- central de etiquetas: equipamento (próxima revisão), identificação livre e item do almoxarifado ----------
- * Um rótulo é { titulo, sub, chamada, destaque:[…], linhas:[…], qr, barras, rodape }. Dois tamanhos de rolo na Zebra (203 dpi). */
-const ETQ_TAM = { '100x150':{w:100,h:150,nome:'100 × 150 mm'}, '50x25':{w:50,h:25,nome:'50 × 25 mm'} };
-const etqTam = ()=>{ try{ const t=localStorage.getItem('bm.etq.tam'); return ETQ_TAM[t]?t:'100x150'; }catch(_){ return '100x150'; } };
-const etqSetTam = (t)=>{ try{ localStorage.setItem('bm.etq.tam',t); }catch(_){} };
+/* ---------- central de etiquetas: equipamento (próxima revisão) e identificação livre ----------
+ * Padrão único: rolo de 100 × 150 mm na Zebra (203 dpi). Um rótulo é { titulo, sub, chamada, destaque:[…], linhas:[…], qr, barras, rodape }.
+ * A identificação também sai em 2, 4 ou 8 por etiqueta, com linha de corte, para peças e caixas pequenas. */
+const ETQ_DIV = { '1':{c:1,l:1,nome:'Etiqueta inteira'}, '2':{c:1,l:2,nome:'2 por etiqueta (recortar)'}, '4':{c:2,l:2,nome:'4 por etiqueta (recortar)'}, '8':{c:2,l:4,nome:'8 por etiqueta (recortar)'} };
+const etqDiv = ()=>{ try{ const t=localStorage.getItem('bm.etq.div'); return ETQ_DIV[t]?t:'1'; }catch(_){ return '1'; } };
+const etqSetDiv = (t)=>{ try{ localStorage.setItem('bm.etq.div',t); }catch(_){} };
 const linkEquip = (id)=> location.origin+location.pathname+'#eq='+encodeURIComponent(id);
 const zTxt = (s)=>String(s||'').replace(/[·•–—]/g,'-').normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[\^~\\]/g,' ').replace(/[^\x20-\x7E]/g,'');
 const quebra = (txt, max)=>{ const out=[]; let l=''; for(const p of String(txt||'').split(/\s+/).filter(Boolean)){ if(!l) l=p; else if((l+' '+p).length<=max) l+=' '+p; else { out.push(l); l=p; } while(l.length>max){ out.push(l.slice(0,max)); l=l.slice(max); } } if(l) out.push(l); return out; };
-const rotuloDoItem = (it)=>({ titulo:it.codigo, linhas:[it.nome, [it.local?'Local: '+it.local:'', 'Unid.: '+(it.unidade||'un')].filter(Boolean).join('   ')], qr:it.codigo, barras:it.codigo });
+const expande = (lista)=>{ const c=[]; for(const {r,qtd} of lista) for(let k=0;k<(qtd||1);k++) c.push(r); return c; };
 
-async function pdfRotulos(lista, tam){
-  const jsPDF=await ensurePDF(); const T=ETQ_TAM[tam]||ETQ_TAM['100x150'];
-  const fmt = T.w>T.h ? {format:[T.h,T.w], orientation:'landscape'} : {format:[T.w,T.h], orientation:'portrait'};
-  const doc=new jsPDF({unit:'mm', compress:true, ...fmt}); let first=true;
+/* etiqueta inteira, 100 × 150 mm */
+function rotuloInteiroPDF(doc, r){
+  const W=100, M=5; let y=15; doc.setTextColor(0,0,0);
   const linhasDe=(txt,larg,tamF,estilo,max)=>{ doc.setFont('helvetica',estilo); doc.setFontSize(tamF); return doc.splitTextToSize(pdfTxt(txt),larg).slice(0,max); };
-  for(const {r,qtd} of lista){ for(let k=0;k<(qtd||1);k++){
-    if(!first) doc.addPage(fmt.format, fmt.orientation); first=false; doc.setTextColor(0,0,0);
-    if(tam==='50x25'){
-      const ambos = r.qr && r.barras;                       // item do almoxarifado: QR pequeno em cima e barras embaixo
-      const lado = r.qr ? (ambos?11:17) : 0, x0 = r.qr ? lado+2.8 : 2.2, larg = 50-x0-1.2;
-      if(r.qr) desenhaQR(doc, r.qr, 0.8, ambos?0.8:3.5, lado);
-      const rp = r.rodapeCurto!==undefined ? r.rodapeCurto : r.rodape;
-      let y = ambos?4.4:4.6; const fim = ambos?13.4:(rp?21.4:24);
-      // cada texto encolhe até caber na largura; só então quebra em linhas
-      const poe=(txt,max,min,estilo,nl)=>{ if(!txt) return; doc.setFont('helvetica',estilo); let t=max;
-        for(; t>min; t-=0.5){ doc.setFontSize(t); if(doc.getTextWidth(pdfTxt(txt))<=larg) break; }
-        doc.setFontSize(t); const passo=t*0.4+0.2;
-        for(const l of doc.splitTextToSize(pdfTxt(txt),larg).slice(0,nl)){ if(y>fim) return; doc.text(l,x0,y); y+=passo; } y+=0.25; };
-      poe(r.titulo, ambos?11:9.5, 7, 'bold', ambos?1:2);
-      if(r.sub) poe(r.sub, 5.5, 4.5, 'normal', 1);
-      if(r.chamada) poe(r.chamada, 6.5, 5, 'bold', 1);
-      (r.destaqueCurto||r.destaque||[]).forEach(d=>poe(d, 10, 6.5, 'bold', 1));
-      (r.linhas||[]).filter(Boolean).forEach(l=>poe(l, ambos?6.5:6, 4.8, 'normal', 2));
-      if(r.barras && ambos) desenhaCode128(doc, r.barras, 3, 14.6, 44, 8);
-      else if(r.barras && !r.qr) desenhaCode128(doc, r.barras, 3, 16.5, 44, 6);
-      if(rp && !ambos){ doc.setFont('helvetica','normal'); let t=5; for(; t>4; t-=0.25){ doc.setFontSize(t); if(doc.getTextWidth(pdfTxt(rp))<=larg) break; } doc.setFontSize(t); doc.text(pdfTxt(rp), x0, 23.8); }
-    }else{
-      const W=100, M=5; let y=15;
-      const centro=(txt,tamF,estilo,max,passo)=>{ for(const l of linhasDe(txt,W-2*M,tamF,estilo,max)){ doc.setFont('helvetica',estilo); doc.setFontSize(tamF); doc.text(l,W/2,y,{align:'center'}); y+=passo; } };
-      const grande = pdfTxt(r.titulo||'').length<=14;
-      centro(r.titulo, grande?30:22, 'bold', grande?1:3, grande?12:9);
-      if(r.sub){ y-=2; centro(r.sub, 12, 'normal', 1, 6); }
-      doc.setLineWidth(0.4); doc.line(M,y-2,W-M,y-2); y+=6;
-      if(r.chamada) centro(r.chamada, 17, 'bold', 2, 8);
-      if((r.destaque||[]).length){ const h=(r.destaque.length*11)+5; doc.setLineWidth(0.7); doc.roundedRect(M,y-6,W-2*M,h,2,2); y+=3; r.destaque.forEach(d=>centro(d, 23, 'bold', 1, 11)); y+=3; }
-      (r.linhas||[]).filter(Boolean).forEach(l=>centro(l, 13, 'normal', 2, 6));
-      const resto = 150-y-(r.rodape?9:4)-(r.barras?28:0);
-      if(r.qr && resto>=24){ const lado=Math.min(56,resto); desenhaQR(doc, r.qr, (W-lado)/2, y, lado); y+=lado+1; }
-      if(r.barras && 150-y>=26){ desenhaCode128(doc, r.barras, 10, y+1, 80, 15); doc.setFont('courier','bold'); doc.setFontSize(12); doc.text(pdfTxt(r.barras),W/2,y+21,{align:'center'}); }
-      if(r.rodape){ doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.text(pdfTxt(r.rodape),W/2,146,{align:'center'}); }
-    }
-  } }
+  const centro=(txt,tamF,estilo,max,passo)=>{ for(const l of linhasDe(txt,W-2*M,tamF,estilo,max)){ doc.setFont('helvetica',estilo); doc.setFontSize(tamF); doc.text(l,W/2,y,{align:'center'}); y+=passo; } };
+  const grande = pdfTxt(r.titulo||'').length<=14;
+  centro(r.titulo, grande?30:22, 'bold', grande?1:3, grande?12:9);
+  if(r.sub){ y-=2; centro(r.sub, 12, 'normal', 1, 6); }
+  doc.setLineWidth(0.4); doc.line(M,y-2,W-M,y-2); y+=6;
+  if(r.chamada) centro(r.chamada, 17, 'bold', 2, 8);
+  if((r.destaque||[]).length){ const h=(r.destaque.length*11)+5; doc.setLineWidth(0.7); doc.roundedRect(M,y-6,W-2*M,h,2,2); y+=3; r.destaque.forEach(d=>centro(d, 23, 'bold', 1, 11)); y+=3; }
+  (r.linhas||[]).filter(Boolean).forEach(l=>centro(l, 13, 'normal', 2, 6));
+  const resto = 150-y-(r.rodape?9:4)-(r.barras?28:0);
+  if(r.qr && resto>=24){ const lado=Math.min(56,resto); desenhaQR(doc, r.qr, (W-lado)/2, y, lado); y+=lado+1; }
+  if(r.barras && 150-y>=26){ desenhaCode128(doc, r.barras, 10, y+1, 80, 15); doc.setFont('courier','bold'); doc.setFontSize(12); doc.text(pdfTxt(r.barras),W/2,y+21,{align:'center'}); }
+  if(r.rodape){ doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.text(pdfTxt(r.rodape),W/2,146,{align:'center'}); }
+}
+/* uma identificação dentro de um pedaço da etiqueta (x, y, w, h em mm): o texto encolhe até caber */
+function rotuloCelulaPDF(doc, r, x, y, w, h){
+  const larga=w>60, alta=h>50, pad=larga?4:2.5, larg=w-2*pad;
+  const B = larga ? {t:26,tMin:14,l:13,lMin:9,q:28,c:13,rp:8} : alta ? {t:17,tMin:10,l:11,lMin:7.5,q:24,c:11,rp:6.5} : {t:13,tMin:8.5,l:8.5,lMin:6.5,q:14,c:9,rp:5.5};
+  const linhas=(r.linhas||[]).filter(Boolean), lado=r.qr?B.q:0;
+  const topo=y+pad, fim=y+h-pad-(r.qr ? lado+1.5 : (r.rodape ? B.rp*0.4+1 : 0));
+  doc.setTextColor(0,0,0);
+  let plano;
+  // usa a maior letra que couber, sem partir palavra: o título pode ocupar 2 linhas; as demais linhas ficam todas do mesmo tamanho
+  for(const k of [1.6,1.4,1.2,1,0.9,0.8,0.7,0.62]){
+    const itens=[]; let alt=0;
+    const cabe=(txts,t,estilo,alvo)=>{ doc.setFont('helvetica',estilo); doc.setFontSize(t);
+      return txts.every(x=>{ const p=pdfTxt(x); return doc.splitTextToSize(p,larg).length<=alvo && p.split(/\s+/).every(w=>doc.getTextWidth(w)<=larg); }); };
+    const mede=(txts,max,min,estilo,alvo)=>{ if(!txts.length) return; let t=max*k; const piso=Math.min(min,t);
+      while(t>piso && !cabe(txts,t,estilo,alvo)) t-=0.5;
+      doc.setFont('helvetica',estilo); doc.setFontSize(t); const passo=t*0.4+0.3;
+      for(const x of txts){ const ls=doc.splitTextToSize(pdfTxt(x),larg).slice(0,2); itens.push({ls,t,estilo,passo}); alt+=ls.length*passo+0.5; } };
+    mede([r.titulo], B.t, B.tMin, 'bold', 2);
+    mede(linhas, B.l, B.lMin, 'normal', 1);
+    plano=itens; if(alt<=fim-topo) break;
+  }
+  let yy=topo;
+  for(const it of plano){ doc.setFont('helvetica',it.estilo); doc.setFontSize(it.t);
+    for(const l of it.ls){ if(yy+it.passo>fim+0.6) break; yy+=it.passo; doc.text(l, x+pad, yy-it.passo*0.24); } yy+=0.5; }
+  if(r.qr){ const qy=y+h-pad-lado; desenhaQR(doc, r.qr, x+pad, qy, lado);
+    const lc=larg-lado-2.5; doc.setFont('courier','bold'); let t=B.c; for(; t>6; t-=0.5){ doc.setFontSize(t); if(doc.getTextWidth(pdfTxt(r.qr))<=lc) break; }
+    doc.setFontSize(t); doc.text(pdfTxt(r.qr), x+pad+lado+2.5, qy+(r.barras&&larga?5:lado/2));
+    if(r.barras && larga) desenhaCode128(doc, r.barras, x+pad+lado+4, qy+8, lc-4, 11);
+  }
+  if(r.rodape){ doc.setFont('helvetica','normal'); doc.setFontSize(B.rp); doc.text(pdfTxt(r.rodape), x+w-pad, y+h-pad, {align:'right'}); }
+}
+function cortePDF(doc, D){   // linha pontilhada de corte
+  doc.setDrawColor(0); doc.setLineWidth(0.2);
+  for(let c=1;c<D.c;c++){ const x=c*100/D.c; for(let y=1;y<149;y+=2.6) doc.line(x,y,x,y+1.3); }
+  for(let l=1;l<D.l;l++){ const y=l*150/D.l; for(let x=1;x<99;x+=2.6) doc.line(x,y,x+1.3,y); }
+}
+async function pdfRotulos(lista, div){
+  const jsPDF=await ensurePDF(), D=ETQ_DIV[div]||ETQ_DIV['1'], por=D.c*D.l, cels=expande(lista);
+  const doc=new jsPDF({unit:'mm', format:[100,150], orientation:'portrait', compress:true});
+  cels.forEach((r,i)=>{ const pos=i%por;
+    if(pos===0 && i>0) doc.addPage([100,150],'portrait');
+    if(por===1){ rotuloInteiroPDF(doc,r); return; }
+    if(pos===0) cortePDF(doc,D);
+    const w=100/D.c, h=150/D.l; rotuloCelulaPDF(doc, r, (pos%D.c)*w, Math.floor(pos/D.c)*h, w, h); });
   return doc.output('blob');
 }
-function zplRotulos(lista, tam){
-  const out=[];
-  for(const {r,qtd} of lista){
-    const L=[]; let y;
-    if(tam==='50x25'){
-      const ambos = r.qr && r.barras, longo = String(r.qr||'').length>24, qrN = r.qr ? (longo?37:25) : 0, mag = (ambos||longo)?3:5;
-      const x0 = r.qr ? 12+qrN*mag+12 : 16, larg = 394-x0; y = ambos?10:14;
-      const rp = r.rodapeCurto!==undefined ? r.rodapeCurto : r.rodape, fim = ambos?112:(rp?170:196);
-      L.push('^XA^CI28^PW400^LL200^LH0,0');
-      if(r.qr) L.push(`^FO10,${ambos?0:20}^BQN,2,${mag}^FDMA,${zTxt(r.qr)}^FS`);
-      const poe=(txt,h,min,nl)=>{ let t=zTxt(txt); if(!t) return; while(h>min && t.length*h*0.5>larg) h-=2;
-        quebra(t, Math.max(6,Math.floor(larg/(h*0.5)))).slice(0,nl).forEach(l=>{ if(y+h>fim) return; L.push(`^FO${x0},${y}^A0N,${h},${h}^FD${l}^FS`); y+=h+3; }); y+=2; };
-      poe(r.titulo, ambos?34:32, 22, ambos?1:2);
-      if(r.sub) poe(r.sub, 18, 14, 1);
-      if(r.chamada) poe(r.chamada, 22, 16, 1);
-      (r.destaqueCurto||r.destaque||[]).forEach(d=>poe(d, 34, 22, 1));
-      (r.linhas||[]).filter(Boolean).forEach(l=>poe(l, 20, 16, 2));
-      if(r.barras && ambos) L.push(`^FO40,120^BY2,3,62^BCN,62,N,N,N^FD${zTxt(r.barras)}^FS`);
-      else if(r.barras && !r.qr) L.push(`^FO40,132^BY2,3,50^BCN,50,N,N,N^FD${zTxt(r.barras)}^FS`);
-      if(rp && !ambos) L.push(`^FO${x0},176^A0N,16,16^FD${zTxt(rp).slice(0,Math.floor(larg/8))}^FS`);
-    }else{
-      y=40; L.push('^XA^CI28^PW800^LL1200^LH0,0');
-      const centro=(txt,h,maxc,max,gap)=>{ quebra(zTxt(txt),maxc).slice(0,max).forEach(l=>{ L.push(`^FO0,${y}^FB800,1,0,C^A0N,${h},${h}^FD${l}^FS`); y+=h+gap; }); };
-      const grande = zTxt(r.titulo).length<=14;
-      centro(r.titulo, grande?90:64, grande?16:22, grande?1:3, 10);
-      if(r.sub) centro(r.sub, 38, 38, 1, 8);
-      L.push(`^FO40,${y+4}^GB720,3,3^FS`); y+=26;
-      if(r.chamada) centro(r.chamada, 52, 28, 2, 10);
-      if((r.destaque||[]).length){ const h=r.destaque.length*84+20; L.push(`^FO40,${y}^GB720,${h},4,B,2^FS`); y+=16; r.destaque.forEach(d=>centro(d, 70, 20, 1, 14)); y+=14; }
-      (r.linhas||[]).filter(Boolean).forEach(l=>centro(l, 40, 36, 2, 8));
-      if(r.qr){ const longo=String(r.qr).length>24, mag=longo?8:10, lado=(longo?37:25)*mag; if(1200-y-(r.barras?230:60)>=lado){ L.push(`^FO${Math.round((800-lado)/2)},${y+6}^BQN,2,${mag}^FDMA,${zTxt(r.qr)}^FS`); y+=lado+30; } }
-      if(r.barras && 1200-y>=220) L.push(`^FO100,${y+10}^BY3,3,130^BCN,130,Y,N,N^FD${zTxt(r.barras)}^FS`);
-      if(r.rodape) L.push(`^FO0,1150^FB800,1,0,C^A0N,28,28^FD${zTxt(r.rodape)}^FS`);
-    }
-    L.push(`^PQ${qtd||1}`,'^XZ'); out.push(L.join('\n'));
+function zplInteiro(r, qtd){
+  const L=['^XA^CI28^PW800^LL1200^LH0,0']; let y=40;
+  const centro=(txt,h,maxc,max,gap)=>{ quebra(zTxt(txt),maxc).slice(0,max).forEach(l=>{ L.push(`^FO0,${y}^FB800,1,0,C^A0N,${h},${h}^FD${l}^FS`); y+=h+gap; }); };
+  const grande = zTxt(r.titulo).length<=14;
+  centro(r.titulo, grande?90:64, grande?16:22, grande?1:3, 10);
+  if(r.sub) centro(r.sub, 38, 38, 1, 8);
+  L.push(`^FO40,${y+4}^GB720,3,3^FS`); y+=26;
+  if(r.chamada) centro(r.chamada, 52, 28, 2, 10);
+  if((r.destaque||[]).length){ const h=r.destaque.length*84+20; L.push(`^FO40,${y}^GB720,${h},4,B,2^FS`); y+=16; r.destaque.forEach(d=>centro(d, 70, 20, 1, 14)); y+=14; }
+  (r.linhas||[]).filter(Boolean).forEach(l=>centro(l, 40, 36, 2, 8));
+  if(r.qr){ const longo=String(r.qr).length>24, mag=longo?8:10, lado=(longo?37:25)*mag; if(1200-y-(r.barras?230:60)>=lado){ L.push(`^FO${Math.round((800-lado)/2)},${y+6}^BQN,2,${mag}^FDMA,${zTxt(r.qr)}^FS`); y+=lado+30; } }
+  if(r.barras && 1200-y>=220) L.push(`^FO100,${y+10}^BY3,3,130^BCN,130,Y,N,N^FD${zTxt(r.barras)}^FS`);
+  if(r.rodape) L.push(`^FO0,1150^FB800,1,0,C^A0N,28,28^FD${zTxt(r.rodape)}^FS`);
+  L.push(`^PQ${qtd||1}`,'^XZ'); return L.join('\n');
+}
+function zplCelula(L, r, x, y, w, h){   // medidas em pontos (8 por mm)
+  const larga=w>480, alta=h>400, pad=larga?32:20, larg=w-2*pad;
+  const B = larga ? {t:72,tMin:40,l:36,lMin:26,mag:7,c:36,rp:22} : alta ? {t:48,tMin:28,l:30,lMin:22,mag:6,c:30,rp:18} : {t:36,tMin:24,l:24,lMin:18,mag:4,c:24,rp:16};
+  const linhas=(r.linhas||[]).filter(Boolean), cod=zTxt(r.qr||''), n=cod.length;
+  const lado = cod ? (n<=14?21:n<=26?25:29)*B.mag : 0;
+  const topo=y+pad, fim=y+h-pad-(cod ? lado+14 : (r.rodape ? B.rp+8 : 0));
+  let plano;
+  for(const k of [1.6,1.4,1.2,1,0.9,0.8,0.7,0.6]){
+    const itens=[]; let alt=0;
+    const col=(a,fat)=>Math.max(4,Math.floor(larg/(a*fat)));
+    const cabe=(txts,a,fat,alvo)=>txts.every(t=>quebra(t,col(a,fat)).length<=alvo && t.split(/\s+/).every(w=>w.length<=col(a,fat)));
+    const mede=(txts,max,min,fat,alvo)=>{ txts=txts.map(zTxt).filter(Boolean); if(!txts.length) return; let a=Math.round(max*k); const piso=Math.min(min,a);
+      while(a>piso && !cabe(txts,a,fat,alvo)) a-=2;
+      for(const t of txts){ const ls=quebra(t,col(a,fat)).slice(0,2); itens.push({ls,a}); alt+=ls.length*(a+4)+4; } };
+    mede([r.titulo], B.t, B.tMin, 0.56, 2); mede(linhas, B.l, B.lMin, 0.5, 1);
+    plano=itens; if(alt<=fim-topo) break;
+  }
+  let yy=topo;
+  for(const it of plano){ for(const l of it.ls){ if(yy+it.a>fim+4) break; L.push(`^FO${x+pad},${yy}^A0N,${it.a},${it.a}^FD${l}^FS`); yy+=it.a+4; } yy+=4; }
+  if(cod){ const qy=y+h-pad-lado; L.push(`^FO${x+pad},${qy-10}^BQN,2,${B.mag}^FDMA,${cod}^FS`);
+    let a=B.c; while(a>16 && n*a*0.56>larg-lado-16) a-=2;
+    L.push(`^FO${x+pad+lado+16},${r.barras&&larga?qy:Math.round(qy+lado/2-a/2)}^A0N,${a},${a}^FD${cod}^FS`);
+    if(r.barras && larga) L.push(`^FO${x+pad+lado+24},${qy+50}^BY2,3,80^BCN,80,N,N,N^FD${zTxt(r.barras)}^FS`);
+  }
+  if(r.rodape) L.push(`^FO${x},${y+h-pad-B.rp}^FB${w-pad},1,0,R^A0N,${B.rp},${B.rp}^FD${zTxt(r.rodape)}^FS`);
+}
+function zplRotulos(lista, div){
+  const D=ETQ_DIV[div]||ETQ_DIV['1'], por=D.c*D.l;
+  if(por===1) return lista.map(({r,qtd})=>zplInteiro(r,qtd)).join('\n');
+  const cels=expande(lista), out=[], w=800/D.c, h=1200/D.l;
+  for(let i=0;i<cels.length;i+=por){
+    const L=['^XA^CI28^PW800^LL1200^LH0,0'];
+    for(let c=1;c<D.c;c++) L.push(`^FO${c*w},0^GB1,1200,1^FS`);
+    for(let l=1;l<D.l;l++) L.push(`^FO0,${l*h}^GB800,1,1^FS`);
+    cels.slice(i,i+por).forEach((r,pos)=>zplCelula(L, r, (pos%D.c)*w, Math.floor(pos/D.c)*h, w, h));
+    L.push('^PQ1','^XZ'); out.push(L.join('\n'));
   }
   return out.join('\n');
 }
 /* Tela final comum: PDF pronto para imprimir ou arquivo ZPL */
-async function entregaRotulos(lista, tam, saida){
-  const n=lista.reduce((a,x)=>a+(x.qtd||1),0), T=ETQ_TAM[tam];
+async function entregaRotulos(lista, div, saida){
+  const D=ETQ_DIV[div]||ETQ_DIV['1'], por=D.c*D.l, n=lista.reduce((a,x)=>a+(x.qtd||1),0), fol=Math.ceil(n/por);
   if(saida==='zpl'){
-    const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([zplRotulos(lista,tam)],{type:'text/plain'})); a.download=`etiquetas-${hoje()}.zpl`;
+    const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([zplRotulos(lista,div)],{type:'text/plain'})); a.download=`etiquetas-${hoje()}.zpl`;
     document.body.appendChild(a); a.click(); a.remove(); toast('Arquivo ZPL baixado'); return;
   }
   toast('Gerando etiquetas…',4000);
-  let blob; try{ blob=await pdfRotulos(lista,tam); }catch(e){ toast('Não foi possível gerar: '+(e.message||e),5000); return; }
+  let blob; try{ blob=await pdfRotulos(lista,div); }catch(e){ toast('Não foi possível gerar: '+(e.message||e),5000); return; }
   const nome=`etiquetas-${hoje()}.pdf`, url=URL.createObjectURL(blob), file=new File([blob],nome,{type:'application/pdf'});
-  const b2=abrir('Etiquetas prontas', `<div class="block pdf-ok"><b>🏷️ ${n} etiqueta${n>1?'s':''}</b><br><small>${T.nome} · uma por página</small></div>
+  const resumo = por===1 ? `<b>🏷️ ${n} etiqueta${n>1?'s':''}</b><br><small>100 × 150 mm · uma por página</small>`
+    : `<b>🏷️ ${n} identificaç${n>1?'ões':'ão'}</b><br><small>${fol} etiqueta${fol>1?'s':''} de 100 × 150 mm · ${por} em cada, para recortar</small>`;
+  const b2=abrir('Etiquetas prontas', `<div class="block pdf-ok">${resumo}</div>
     <div class="stack"><a class="btn pri" href="${url}" target="_blank" rel="noopener">🖨️ Abrir para imprimir</a>
     <a class="btn dark" href="${url}" download="${nome}">⬇️ Baixar PDF</a><button class="btn ghost" id="eSh">📤 Compartilhar</button></div>
-    <p class="note">Impressora: <b>ZDesigner ZD220</b> · papel <b>${T.nome}</b> · escala <b>100%</b> (sem "ajustar à página").</p>`);
+    <p class="note">Impressora: <b>ZDesigner ZD220</b> · papel <b>100 × 150 mm</b> · escala <b>100%</b> (sem "ajustar à página").</p>`);
   if(!(navigator.canShare&&navigator.canShare({files:[file]}))) $('#eSh',b2).hidden=true;
   $('#eSh',b2).onclick=async()=>{ try{ await navigator.share({files:[file], title:'Etiquetas'}); }catch(_){} };
 }
-const etqCampos = ()=>`<div class="grid2">
-    <label class="f"><span>Tamanho do rolo</span><select class="in" name="tam">${Object.entries(ETQ_TAM).map(([k,v])=>`<option value="${k}" ${etqTam()===k?'selected':''}>${v.nome}</option>`).join('')}</select></label>
-    <label class="f"><span>Quantidade</span><input class="in" name="qtd" inputmode="numeric" value="1"></label>
-  </div>
-  <button class="btn pri" type="submit">🖨️ Gerar PDF para imprimir</button>
+const etqBotoes = `<button class="btn pri" type="submit">🖨️ Gerar PDF para imprimir</button>
   <button class="btn ghost" type="button" data-zpl>⬇️ Baixar ZPL (envio direto à Zebra)</button>`;
 
 function formCentralEtiquetas(){
@@ -514,7 +543,7 @@ function formCentralEtiquetas(){
     <button class="btn pri" id="ceEquip">🔧 Etiqueta de próxima revisão</button>
     <button class="btn dark" id="ceLivre">🔖 Etiqueta de identificação (texto livre)</button>
     ${itensAlmox().length?`<button class="btn ghost" id="ceAlmox">📦 Etiquetas de itens do almoxarifado</button>`:''}
-    <p class="note">Rolo de <b>100 × 150 mm</b> ou <b>50 × 25 mm</b>. O tamanho escolhido fica guardado neste aparelho.</p></div>`);
+    <p class="note">Padrão único: rolo de <b>100 × 150 mm</b>. A identificação também sai em 2, 4 ou 8 por etiqueta, para recortar.</p></div>`);
   $('#ceEquip',body).onclick=()=>{ const m=maquinas.find(x=>x.id===$('#ceEq',body).value); if(m) formEtiquetaEquip(m); };
   $('#ceLivre',body).onclick=()=>formEtiquetaLivre();
   if($('#ceAlmox',body)) $('#ceAlmox',body).onclick=()=>formEtiquetas();
@@ -534,9 +563,10 @@ async function formEtiquetaEquip(m){
       <label class="f"><span>Próxima com (${u})</span><input class="in" name="pl" inputmode="decimal" value="${esc(fmtNum(manut&&manut.prox))}"></label>
     </div>
     <label class="f"><span>Observação (opcional)</span><input class="in" name="obs" placeholder="Ex.: óleo 15W40, filtros trocados"></label>
+    <label class="f"><span>Quantidade de etiquetas</span><input class="in" name="qtd" inputmode="numeric" value="1"></label>
     ${souAdmin()?`<label class="chk"><input type="checkbox" name="guardar" checked> Guardar a próxima revisão no cadastro (entra nos alertas)</label>`:''}
-    ${etqCampos()}
-    <p class="note">A etiqueta leva um <b>QR code</b> que abre este equipamento no sistema.</p></form>`);
+    ${etqBotoes}
+    <p class="note">Etiqueta de <b>100 × 150 mm</b>, com um <b>QR code</b> que abre este equipamento no sistema.</p></form>`);
   const f=$('#fEtqE',body);
   f.serv.onchange=()=>{ const d=itens.find(x=>x.nome.trim().toLowerCase()===f.serv.value.trim().toLowerCase()); if(d){ f.pd.value=d.vence||''; f.pl.value=fmtNum(d.prox); } };
   const gera=async(saida)=>{
@@ -545,9 +575,7 @@ async function formEtiquetaEquip(m){
     if(!pd && pl==null){ toast('Informe a data ou a leitura da próxima revisão'); return; }
     const destaque=[]; if(pd) destaque.push('PRÓXIMA: '+dataBR(pd)); if(pl!=null) destaque.push((pd?'ou com ':'PRÓXIMA: ')+num(pl)+' '+u);
     const r={ titulo:m.nome, sub:[m.placa, (m.tipo||'').split('•')[0].trim()].filter(Boolean).join(' · '), chamada:serv.toUpperCase(), destaque,
-      destaqueCurto:[pd?('PRÓX: '+dataBR(pd)):'', pl!=null?((pd?'ou ':'PRÓX: ')+num(pl)+' '+u):''].filter(Boolean),
-      linhas:[f.feito.value?('Feito em '+dataBR(f.feito.value)+(lt!=null?' · '+num(lt)+' '+u:'')):'', f.obs.value.trim()], qr:linkEquip(m.id), rodape:'Aponte a câmera no QR para abrir no sistema', rodapeCurto:'' };
-    const tam=f.tam.value; etqSetTam(tam);
+      linhas:[f.feito.value?('Feito em '+dataBR(f.feito.value)+(lt!=null?' · '+num(lt)+' '+u:'')):'', f.obs.value.trim()], qr:linkEquip(m.id), rodape:'Aponte a câmera no QR para abrir no sistema' };
     const qtd=Math.max(1,parseInt(f.qtd.value,10)||1);
     if(souAdmin() && f.guardar && f.guardar.checked){
       const atualM=await getOne('maquinas',m.id)||m; const docs=(atualM.docs||[]).map(d=>({...d}));
@@ -556,27 +584,42 @@ async function formEtiquetaEquip(m){
       if(i>=0) docs[i]={...docs[i], ...novo}; else docs.push({id:uid(), nome:serv, obs:'', ...novo});
       await saveRecord('maquinas',{...atualM, docs}); await loadMaquinas(); await calcAlertas(); renderTabs(); renderMain();
     }
-    await entregaRotulos([{r, qtd}], tam, saida);
+    await entregaRotulos([{r, qtd}], '1', saida);
   };
   f.onsubmit=e=>{ e.preventDefault(); gera('pdf'); };
   $('[data-zpl]',body).onclick=()=>gera('zpl');
 }
 function formEtiquetaLivre(){
+  const fila=[];   // identificações já adicionadas a esta impressão
   const body=abrir('🔖 Etiqueta de identificação', `<form id="fEtqL" class="stack" autocomplete="off">
-    <label class="f"><span>Título (letra grande)</span><input class="in" name="titulo" required placeholder="Ex.: ROLAMENTO 6205"></label>
+    <div id="lFila"></div>
+    <label class="f"><span>Título (letra grande)</span><input class="in" name="titulo" placeholder="Ex.: ROLAMENTO 6205"></label>
     <label class="f"><span>Linha 1</span><input class="in" name="l1" placeholder="Ex.: Serve na maromba de telha"></label>
     <label class="f"><span>Linha 2</span><input class="in" name="l2" placeholder="Ex.: Prateleira B2"></label>
     <label class="f"><span>Linha 3</span><input class="in" name="l3"></label>
-    <label class="f"><span>Código (opcional — vira QR e código de barras)</span><input class="in" name="cod" placeholder="Ex.: ID-0001" style="text-transform:uppercase"></label>
+    <label class="f"><span>Código (opcional — vira QR code)</span><input class="in" name="cod" maxlength="20" placeholder="Ex.: ID-0001" style="text-transform:uppercase"></label>
+    <div class="grid2">
+      <label class="f"><span>Quantidade</span><input class="in" name="qtd" inputmode="numeric" value="1"></label>
+      <label class="f"><span>Formato</span><select class="in" name="div">${Object.entries(ETQ_DIV).map(([k,v])=>`<option value="${k}" ${etqDiv()===k?'selected':''}>${v.nome}</option>`).join('')}</select></label>
+    </div>
     <label class="chk"><input type="checkbox" name="data" checked> Colocar a data de hoje no rodapé</label>
-    ${etqCampos()}
-    <p class="note">Não precisa cadastrar nada: digite e imprima. Para controlar estoque do item, cadastre no Almoxarifado.</p></form>`);
+    <button class="btn dark" type="button" id="lMais">➕ Adicionar outra identificação nesta impressão</button>
+    ${etqBotoes}
+    <p class="note" id="lNota"></p></form>`);
   const f=$('#fEtqL',body);
+  const le=()=>{ const titulo=f.titulo.value.trim(); if(!titulo) return null;
+    return { titulo, linhas:[f.l1.value.trim(), f.l2.value.trim(), f.l3.value.trim()], cod:f.cod.value.trim().toUpperCase().replace(/[^\x20-\x7E]/g,''), qtd:Math.max(1,parseInt(f.qtd.value,10)||1) }; };
+  const pinta=()=>{ const D=ETQ_DIV[f.div.value], por=D.c*D.l;
+    $('#lFila',body).innerHTML = fila.length ? `<h3 class="sec">Nesta impressão (${fila.reduce((a,x)=>a+x.qtd,0)})</h3><div class="list">${fila.map((x,i)=>`<div class="item etq"><div style="min-width:0"><b>${esc(x.titulo)}</b>${x.qtd>1?' × '+x.qtd:''}<br><small>${esc([...x.linhas, x.cod].filter(Boolean).join(' · '))}</small></div><button type="button" class="btn ghost" data-rm="${i}" style="width:auto;min-height:36px;padding:4px 12px" aria-label="Tirar da impressão">✕</button></div>`).join('')}</div>` : '';
+    $('#lFila',body).querySelectorAll('[data-rm]').forEach(b=>b.onclick=()=>{ fila.splice(Number(b.dataset.rm),1); pinta(); });
+    $('#lNota',body).innerHTML = por>1 ? `Cabem <b>${por}</b> identificações em cada etiqueta de 100 × 150 mm. Depois de imprimir, recorte na linha pontilhada.` : 'Não precisa cadastrar nada: digite e imprima. Para peças pequenas, escolha o formato de 4 ou 8 por etiqueta.'; };
+  $('#lMais',body).onclick=()=>{ const x=le(); if(!x){ toast('Informe o título'); f.titulo.focus(); return; } fila.push(x); f.titulo.value=f.l1.value=f.l2.value=f.l3.value=f.cod.value=''; f.qtd.value='1'; pinta(); f.titulo.focus(); };
+  f.div.onchange=()=>{ etqSetDiv(f.div.value); pinta(); };
+  pinta();
   const gera=async(saida)=>{
-    const titulo=f.titulo.value.trim(); if(!titulo){ toast('Informe o título'); return; }
-    const cod=f.cod.value.trim().toUpperCase().replace(/[^\x20-\x7E]/g,''), tam=f.tam.value; etqSetTam(tam);
-    const r={ titulo, linhas:[f.l1.value.trim(), f.l2.value.trim(), f.l3.value.trim()], qr:cod||null, barras:(cod && tam!=='50x25')?cod:null, rodape:f.data.checked?('Identificado em '+dataBR(hoje())):'' };
-    await entregaRotulos([{r, qtd:Math.max(1,parseInt(f.qtd.value,10)||1)}], tam, saida);
+    const x=le(), todos=[...fila, ...(x?[x]:[])]; if(!todos.length){ toast('Informe o título'); f.titulo.focus(); return; }
+    const div=f.div.value; etqSetDiv(div); const rodape=f.data.checked?('Identificado em '+dataBR(hoje())):'';
+    await entregaRotulos(todos.map(t=>({ r:{ titulo:t.titulo, linhas:t.linhas, qr:t.cod||null, barras:(t.cod && (div==='1'||div==='2'))?t.cod:null, rodape }, qtd:t.qtd })), div, saida);
   };
   f.onsubmit=e=>{ e.preventDefault(); gera('pdf'); };
   $('[data-zpl]',body).onclick=()=>gera('zpl');
