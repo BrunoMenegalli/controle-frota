@@ -54,6 +54,10 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 - **Assistente:** lança e corrige equipamentos, documentos, revisões, OS, recibos, compras e saídas. Não vê custos, não finaliza OS, não altera OS finalizada e não exclui nada.
 - Regras no banco em `supabase/papel-assistente.sql` (já aplicado). Em **Gerenciar acessos** dá para liberar como Membro ou Assistente.
 
+## v3.1.0 — Assinatura por PIN
+- Finalizar OS: **🔐 Assinar com PIN** (o PIN é conferido no servidor). Gera o carimbo "ASSINADO DIGITALMENTE — Bruno Menegalli", com data, hora e código de verificação, que sai na tela e no PDF.
+- A assinatura à mão continua disponível.
+
 ## v3.0.0 — Aba "Arquivos e comprovantes" por equipamento
 - No equipamento (só administrador): **📁 Arquivos e comprovantes** reúne comprovantes de pagamento, notas/cupons, recibos, orçamentos, os anexos dos documentos (CRLV…) e as notas fiscais das OS.
 - **＋ adicionar**: PDF ou foto (vários de uma vez), com tipo, descrição, data e vínculo opcional a uma OS/recibo.

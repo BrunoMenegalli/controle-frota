@@ -616,6 +616,7 @@ window.Cloud = (() => {
   }
   function isAdmin() { return !!(profile && profile.role === 'admin' && profile.ativo); }
   function papel() { return profile && profile.ativo ? profile.role : null; }
+  function nomeUsuario() { return (profile && profile.nome) || (session && session.user && session.user.user_metadata && session.user.user_metadata.nome) || ''; }
   function valoresLiberados() { return isAdmin() && !!unlockToken && Date.now() < unlockExp; }
 
   function lockValores() {
@@ -790,6 +791,7 @@ window.Cloud = (() => {
     pinStatus,
     definirPin,
     unlockValores,
+    nomeUsuario,
     lockValores,
     loadFinance,
     papel,

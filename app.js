@@ -882,7 +882,7 @@ function detalheOS(m,r){
     ${r.temNotas || (r.notasFiscais && r.notasFiscais.length)? (valoresLiberados() && r.notasFiscais && r.notasFiscais.length
       ? `<div class="gallery">${r.notasFiscais.map((b,i)=>`<figure><img ${imgAttr(b)} alt="NF ${i+1}"><figcaption>Nota fiscal ${i+1}</figcaption></figure>`).join('')}</div>`
       : `<div class="nf-lock">🔒 Nota fiscal (documento protegido — só com PIN do administrador)</div>`) : ''}
-    <div class="sigs">${[[r.assinaturaMec,'Mecânico',r.mecanico],[r.assinaturaResp,'Responsável / cliente',r.responsavel],[r.assinaturaAdm,'Administrador (aprovação)',r.aprovadoEm?dtBR(r.aprovadoEm):'pendente']].map(([b,t,n])=>`<div>${b?`<img ${imgAttr(b)} alt="">`:'<div class="nosig">sem assinatura</div>'}<span>${esc(n||'—')}</span><small>${t}</small></div>`).join('')}</div>
+    <div class="sigs">${[[r.assinaturaMec,'Mecânico',r.mecanico],[r.assinaturaResp,'Responsável / cliente',r.responsavel],[r.assinaturaAdm,r.assinaturaTipo==='pin'?'Administrador · assinado digitalmente (PIN)':'Administrador (aprovação)',r.aprovadoEm?((r.assinadoNome?r.assinadoNome+' · ':'')+dtBR(r.aprovadoEm)):'pendente']].map(([b,t,n])=>`<div>${b?`<img ${imgAttr(b)} alt="">`:'<div class="nosig">sem assinatura</div>'}<span>${esc(n||'—')}</span><small>${t}</small></div>`).join('')}</div>
     <div class="stack">
       ${souAdmin() && !r.aprovadoEm?`<button class="btn pri" id="bAprovar">✍️ Assinar e finalizar OS</button>`:''}
       <button class="btn ${souAdmin()&&!r.aprovadoEm?'ghost':'pri'}" id="bPDF">📄 Gerar PDF</button>
@@ -900,23 +900,58 @@ function detalheOS(m,r){
   if(podeLancar() && $('#bEdit',body)) $('#bEdit',body).onclick=()=>{ if(r.aprovadoEm && !confirm('Esta OS já foi finalizada. Alterar mesmo assim?')) return; formOS(m,r); };
   if(souAdmin()) $('#bDel',body).onclick=async()=>{ if(!confirm(`Excluir a OS ${pad4(r.numero)}? Isso não pode ser desfeito.`)) return; await deleteRecord('revisoes',r.id); fechar(); toast('OS excluída'); refresh(); };
 }
+async function carimboDigital(nome, email, quando, ref){
+  const dado=`${ref}|${email}|${quando}`;
+  let codigo='';
+  try{ const h=await crypto.subtle.digest('SHA-256', new TextEncoder().encode(dado)); codigo=Array.from(new Uint8Array(h)).slice(0,4).map(b=>b.toString(16).padStart(2,'0')).join('').toUpperCase(); }
+  catch(_){ codigo=Math.random().toString(16).slice(2,10).toUpperCase(); }
+  codigo=codigo.slice(0,4)+'-'+codigo.slice(4,8);
+  const W=900,H=300, cv=document.createElement('canvas'); cv.width=W; cv.height=H; const c=cv.getContext('2d');
+  c.fillStyle='#fff'; c.fillRect(0,0,W,H);
+  c.strokeStyle='#14284b'; c.lineWidth=6; c.strokeRect(8,8,W-16,H-16);
+  c.fillStyle='#14284b'; c.font='bold 34px Helvetica, Arial, sans-serif'; c.fillText('✔ ASSINADO DIGITALMENTE', 36, 66);
+  c.fillStyle='#000'; c.font='italic bold 58px Georgia, "Times New Roman", serif'; c.fillText(nome, 36, 148);
+  c.fillStyle='#333'; c.font='26px Helvetica, Arial, sans-serif';
+  c.fillText('Administrador · BM Sistemas · confirmado com PIN', 36, 200);
+  c.fillText(`${dtBR(quando)} · código ${codigo}`, 36, 244);
+  c.fillStyle='#f2b705'; c.fillRect(36, 262, 240, 8);
+  const blob=await new Promise(r=>cv.toBlob(r,'image/png'));
+  return {blob, codigo};
+}
 async function formAprovarOS(m, rv){
   if(!souAdmin()) return;
   const r = await getOne('revisoes', rv.id) || rv;
+  const nome=(window.Cloud&&Cloud.nomeUsuario&&Cloud.nomeUsuario())||'Administrador';
+  const cloudOn=window.Cloud&&Cloud.isEnabled&&Cloud.isEnabled();
   const body=abrir(`Finalizar OS ${pad4(r.numero)}`, `
     <div class="block"><small>${esc(m.nome)}</small><b>OS ${pad4(r.numero)}</b> · ${esc(r.mecanico||'—')}<br>${esc(r.servicoExecutado||r.servicoSolicitado||'')}</div>
     <p class="note">Ao assinar, a OS fica <b>finalizada</b>. Só o administrador pode alterá-la depois.</p>
     <label class="f"><span>Saída do equipamento</span><input class="in" type="datetime-local" id="apSaida" value="${esc(r.saida||agoraLocal())}"></label>
-    <label class="f" style="margin-bottom:6px"><span>Assinatura do administrador</span></label>
+    ${cloudOn?`<div class="block"><b>🔐 Assinar com PIN</b><br><small>Sai na OS como <b>${esc(nome)}</b> — "Assinado digitalmente", com data, hora e código.</small>
+      <input class="in mt8" id="apPin" type="password" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="Seu PIN">
+      <button class="btn pri mt8" id="apPinOk">🔐 Assinar com PIN e finalizar</button></div>
+    <p class="note" style="text-align:center">— ou —</p>`:''}
+    <label class="f" style="margin-bottom:6px"><span>Assinar à mão</span></label>
     <div class="sigwrap" id="sigAdm"></div>
-    <div class="stack"><button class="btn pri" id="apOk">✅ Assinar e finalizar</button></div>`);
+    <div class="stack"><button class="btn ghost" id="apOk">✍️ Assinar à mão e finalizar</button></div>`);
   const sAdm=sigPad($('#sigAdm',body), null);
-  $('#apOk',body).onclick=async()=>{
-    if(sAdm.vazio()){ toast('Assine para finalizar'); return; }
-    const obj={...r, saida:$('#apSaida',body).value||r.saida||agoraLocal(), aprovadoEm:agoraLocal(),
-      aprovadoPor:(window.Cloud&&Cloud.getUser&&Cloud.getUser()?.email)||'administrador', assinaturaAdm:await sAdm.get()};
+  const finalizar=async(extra)=>{
+    const obj={...r, saida:$('#apSaida',body).value||r.saida||agoraLocal(), aprovadoEm:extra.quando||agoraLocal(),
+      aprovadoPor:(window.Cloud&&Cloud.getUser&&Cloud.getUser()?.email)||'administrador', ...extra.campos};
     try{ await saveRecord('revisoes',obj); }catch(err){ alert('Erro ao salvar: '+err); return; }
     toast(`OS ${pad4(r.numero)} finalizada ✔`); await refresh(); detalheOS(m,obj);
+  };
+  if(cloudOn) $('#apPinOk',body).onclick=async e=>{
+    const pin=$('#apPin',body).value.trim(); if(!/^\d{4,6}$/.test(pin)){ toast('Digite o PIN (4 a 6 dígitos)'); return; }
+    const b=e.target; b.disabled=true; b.textContent='Conferindo PIN…';
+    try{ await Cloud.unlockValores(pin); }catch(err){ b.disabled=false; b.textContent='🔐 Assinar com PIN e finalizar'; toast(err.message||String(err)); return; }
+    const quando=agoraLocal(); const email=(Cloud.getUser&&Cloud.getUser()?.email)||'';
+    const {blob,codigo}=await carimboDigital(nome, email, quando, r.id);
+    await finalizar({quando, campos:{assinaturaAdm:blob, assinaturaTipo:'pin', assinadoNome:nome, assinaturaCodigo:codigo}});
+  };
+  $('#apOk',body).onclick=async()=>{
+    if(sAdm.vazio()){ toast('Assine para finalizar'); return; }
+    await finalizar({campos:{assinaturaAdm:await sAdm.get(), assinaturaTipo:'manual', assinadoNome:nome}});
   };
 }
 function resumoOS(m,r){
@@ -1072,7 +1107,7 @@ async function montarPDF(m, r){
     if(sAdm){ const bh2=24, k2=Math.min(sw/sAdm.w, bh2/sAdm.h), w=sAdm.w*k2, h=sAdm.h*k2; doc.addImage(sAdm.data,'JPEG',x+(sw-w)/2,y+(bh2-h),w,h); }
     doc.setDrawColor(17,24,39); doc.setLineWidth(0.3); doc.line(x,y+26,x+sw,y+26);
     doc.setFont('helvetica','bold'); doc.setFontSize(9); doc.setTextColor(17,24,39); doc.text(pdfTxt(r.aprovadoEm?'Aprovada em '+dtBR(r.aprovadoEm):'AGUARDANDO APROVACAO'),x+sw/2,y+31,{align:'center'});
-    doc.setFont('helvetica','normal'); doc.setFontSize(8); doc.setTextColor(...GR); doc.text('Administrador',x+sw/2,y+35,{align:'center'}); }
+    doc.setFont('helvetica','normal'); doc.setFontSize(8); doc.setTextColor(...GR); doc.text(pdfTxt((r.assinadoNome?r.assinadoNome+' - ':'')+'Administrador'+(r.assinaturaTipo==='pin'?' - assinado digitalmente (PIN), codigo '+(r.assinaturaCodigo||''):'')),x+sw/2,y+35,{align:'center'}); }
 
   // Rodapé
   const n=doc.getNumberOfPages(), ger=new Date().toLocaleString('pt-BR');
