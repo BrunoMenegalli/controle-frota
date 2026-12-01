@@ -127,7 +127,7 @@ window.Cloud = (() => {
         }
         out.fotosMaquina = arr;
       }
-      for (const [k, nm] of [['assinaturaMec', 'sig-mec'], ['assinaturaResp', 'sig-resp']]) {
+      for (const [k, nm] of [['assinaturaMec', 'sig-mec'], ['assinaturaResp', 'sig-resp'], ['assinaturaAdm', 'sig-adm']]) {
         if (out[k] && typeof out[k] !== 'string') {
           const ext = (out[k].type || '').includes('jpeg') ? 'jpg' : 'png';
           out[k] = await uploadBlob(out[k], `rev/${out.id}/${nm}-${stamp}.${ext}`);
@@ -256,7 +256,20 @@ window.Cloud = (() => {
 
         // 1. Push local pending ops
         const pend = (await api.getAll('pending')).sort((a, b) => (a.at || 0) - (b.at || 0));
+        // Sem permissão (regra do banco): descarta a alteração e volta ao que está na nuvem
+        const semPermissao = (e) => e && (e.code === '42501' || /row-level security|permission denied|violates row-level/i.test(e.message || ''));
+        const desfazer = async (op) => {
+          await api.del('pending', op.key);
+          if (op.store !== 'maquinas' && op.store !== 'revisoes') return;
+          const table = op.store === 'maquinas' ? 'frota_maquinas' : 'frota_revisoes';
+          const { data: row } = await sb.from(table).select('id,dados,updated_at,deleted_at').eq('id', op.id).maybeSingle();
+          if (row && !row.deleted_at) await api.put(op.store, { ...(row.dados || {}), id: row.id, atualizadoEm: row.updated_at || Date.now() });
+          else await api.del(op.store, op.id);
+          rejeitadas++;
+        };
+        let rejeitadas = 0;
         for (const op of pend) {
+         try {
           if (op.store === 'meta' && op.id === 'osSeq') {
             const lm = (await api.getOne('meta', 'osSeq'))?.v || 0;
             const { data: rm } = await sb.from('frota_meta').select('v').eq('k', 'osSeq').maybeSingle();
@@ -295,7 +308,12 @@ window.Cloud = (() => {
             if (error) throw error;
             await api.del('pending', op.key);
           }
+         } catch (e) {
+          if (semPermissao(e)) { await desfazer(op); continue; }
+          throw e;
+         }
         }
+        if (rejeitadas && api.onPermissaoNegada) try { api.onPermissaoNegada(rejeitadas); } catch (_) {}
 
         // 2. Pull remote changes
         const lastSync = (await api.getOne('meta', 'lastSyncAt'))?.v || 0;
@@ -559,8 +577,16 @@ window.Cloud = (() => {
     profile = null;
     if (!sb || !session || !session.user) return;
     const em = session.user.email || '';
-    const { data } = await sb.from('frota_membros').select('email,nome,role,ativo').ilike('email', em).maybeSingle();
-    profile = data || null;
+    const key = 'frota.perfil.' + em.toLowerCase();
+    try {
+      const { data, error } = await sb.from('frota_membros').select('email,nome,role,ativo').ilike('email', em).maybeSingle();
+      if (error) throw error;
+      profile = data || null;
+      try { localStorage.setItem(key, JSON.stringify(profile)); } catch (_) {}
+    } catch (e) {
+      // offline: usa o último perfil conhecido só para a tela (o banco continua aplicando as regras)
+      try { profile = JSON.parse(localStorage.getItem(key) || 'null'); } catch (_) { profile = null; }
+    }
   }
   function isAdmin() { return !!(profile && profile.role === 'admin' && profile.ativo); }
   function valoresLiberados() { return isAdmin() && !!unlockToken && Date.now() < unlockExp; }
