@@ -15,8 +15,10 @@ const CATS = {
   outro:{nome:'Outro equipamento', grupo:'maquina'},
 };
 const isVeic = (m)=> (CATS[m.categoria]||{}).grupo==='veiculo';
-/* Proprietários (custo e resultado separados por dono) e situação do equipamento */
-const DONOS = ['Cerâmica (CNPJ)','Bruno','Edison','Gilmara'];
+/* Proprietários (custo e resultado separados por dono) e situação do equipamento.
+ * Nenhum nome fica no código: a lista vem só dos equipamentos cadastrados. */
+const DONOS = [];
+const donosCadastrados = ()=> [...new Set(maquinas.map(donoDe).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
 const SITUACOES = {ativo:'Ativo', parado:'Parado', vendido:'Vendido'};
 const donoDe = (m)=> (m.dono||'').trim();
 const situacaoDe = (m)=> SITUACOES[m.situacao] ? m.situacao : 'ativo';
@@ -334,8 +336,7 @@ async function renderMain(){
 }
 /* Filtro por proprietário (chips) */
 function chipsDono(){
-  const usados=[...new Set(maquinas.map(donoDe).filter(Boolean))];
-  const lista=[...DONOS, ...usados.filter(d=>!DONOS.includes(d))];
+  const lista=donosCadastrados();
   const semDono=maquinas.some(m=>!donoDe(m));
   const chip=(v,t)=>`<button class="chip" data-dono="${esc(v)}" aria-pressed="${filtroDono===v}">${esc(t)}</button>`;
   return `<div class="chips">${chip('','Todos')}${lista.map(d=>chip(d,d)).join('')}${semDono?chip('__sem','Sem dono'):''}</div>`;
@@ -960,7 +961,7 @@ async function pdfOS(m,r){
  * assinaturaResp = quem RECEBE (recebedor) · assinaturaMec = quem PAGA (pagador).
  * O valor fica em 'valor' (não entra no "Total gasto", para não somar duas vezes com a OS). */
 const FORMAS_PAG = ['Pix','Dinheiro','Transferência','Cheque','Boleto','Cartão'];
-const CIDADE_PADRAO = 'São Miguel do Guamá - PA';
+/* Pagador e cidade padrão: repete o último recibo lançado (nada fixo no código). */
 function extenso(v){
   v=Math.round((Number(v)||0)*100); const reais=Math.floor(v/100), cent=v%100;
   const U=['','um','dois','três','quatro','cinco','seis','sete','oito','nove','dez','onze','doze','treze','quatorze','quinze','dezesseis','dezessete','dezoito','dezenove'];
@@ -977,11 +978,12 @@ function extenso(v){
   if(cent) out.push(ate999(cent)+(cent===1?' centavo':' centavos'));
   return out.length ? out.join(' e ') : 'zero reais';
 }
-function pagadorPadrao(m){ const d=donoDe(m); return (!d || d==='Cerâmica (CNPJ)') ? 'Cerâmica Menegalli' : d; }
+async function ultimoRecibo(){ const all=(await getAll('revisoes')).filter(x=>x.tipo==='recibo'); return all.sort((a,b)=>(b.criadoEm||0)-(a.criadoEm||0))[0]||{}; }
 async function proximoNumeroRecibo(){ const all=await getAll('revisoes'); return all.filter(x=>x.tipo==='recibo').reduce((mx,x)=>Math.max(mx,Number(x.numero)||0),0)+1; }
 async function formRecibo(m, r, pre){
   const ed=!!r; r=r||{...(pre||{})};
   const numPrev = ed ? r.numero : await proximoNumeroRecibo();
+  const ult = ed ? {} : await ultimoRecibo();
   const body = abrir(ed?`Editar recibo ${pad4(r.numero)}`:`Novo recibo — ${m.nome}`, `
     <form id="fRec" autocomplete="off" novalidate>
       <div class="os-head">${m.foto?`<img ${imgAttr(m.foto)} alt="">`:''}<div><small>Recibo de pagamento</small><b>Nº ${pad4(numPrev)}</b><span>${esc(m.nome)}${m.placa?' · '+esc(m.placa):''}</span></div></div>
@@ -991,14 +993,14 @@ async function formRecibo(m, r, pre){
       </div>
       <p class="note" id="rExt"></p>
       <label class="f"><span>Recebedor (quem recebe o dinheiro) <em class="req">*</em></span><input class="in" name="recebedor" list="dlMecR" placeholder="Nome de quem recebeu" value="${esc(r.recebedor||'')}"><datalist id="dlMecR"></datalist></label>
-      <label class="f"><span>CPF / CNPJ do recebedor</span><input class="in" name="recebedorDoc" inputmode="numeric" placeholder="opcional" value="${esc(r.recebedorDoc||'')}"></label>
-      <label class="f"><span>Pagador (quem paga)</span><input class="in" name="pagador" value="${esc(r.pagador||pagadorPadrao(m))}"></label>
+      <label class="f"><span>CPF do recebedor</span><input class="in" name="recebedorDoc" inputmode="numeric" placeholder="opcional" value="${esc(r.recebedorDoc||'')}"></label>
+      <label class="f"><span>Pagador (quem paga)</span><input class="in" name="pagador" placeholder="Nome de quem paga" value="${esc(r.pagador||ult.pagador||donoDe(m))}"></label>
       <label class="f"><span>Referente a <em class="req">*</em></span><textarea class="in" name="referente" rows="2" placeholder="Ex.: mão de obra na troca da embreagem">${esc(r.referente||'')}</textarea></label>
       <div class="grid2">
         <label class="f"><span>Forma de pagamento</span><select class="in" name="forma">${FORMAS_PAG.map(x=>`<option ${ (r.forma||'Pix')===x?'selected':''}>${x}</option>`).join('')}</select></label>
         <label class="f"><span>OS relacionada <em>(nº)</em></span><input class="in" name="osRef" inputmode="numeric" placeholder="opcional" value="${esc(r.osRef?String(r.osRef):'')}"></label>
       </div>
-      <label class="f"><span>Cidade</span><input class="in" name="cidade" value="${esc(r.cidade||CIDADE_PADRAO)}"></label>
+      <label class="f"><span>Cidade</span><input class="in" name="cidade" placeholder="Cidade - UF" value="${esc(r.cidade||ult.cidade||'')}"></label>
       <label class="f"><span>Observações</span><textarea class="in" name="obs" rows="2" placeholder="opcional">${esc(r.observacoes||'')}</textarea></label>
       <h3 class="sec">Comprovante</h3>
       <div class="photo-pick" id="pComp"></div>
@@ -1083,7 +1085,7 @@ async function montarPDFRecibo(m, r){
   doc.setFontSize(16); doc.text(pdfTxt(brl(r.valor)).replace(/ /g,' '),W-M-4,y+12,{align:'right'});
   y+=26;
   // texto corrido
-  const docTxt = r.recebedorDoc ? `, CPF/CNPJ ${r.recebedorDoc},` : '';
+  const docTxt = r.recebedorDoc ? `, CPF ${r.recebedorDoc},` : '';
   const txt = `Eu, ${r.recebedor||'________________'}${docTxt} declaro que recebi de ${r.pagador||'________________'} a importância de ${brl(r.valor).replace(/ /g,' ')} (${extenso(r.valor)}), referente a ${r.referente||'________________'}.`;
   doc.setFont('helvetica','normal'); doc.setFontSize(12); doc.setTextColor(17,24,39);
   const linhas=doc.splitTextToSize(pdfTxt(txt), CW); doc.text(linhas, M, y, {lineHeightFactor:1.6}); y+=linhas.length*12*0.3528*1.6+6;
@@ -1097,7 +1099,7 @@ async function montarPDFRecibo(m, r){
     columnStyles:{0:{fontStyle:'bold', fillColor:[243,244,246], cellWidth:45}}});
   y=doc.lastAutoTable.finalY+12;
   const [a,mm,d]=(r.data||hoje()).split('-'); const MESES=['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
-  doc.setFontSize(11); doc.text(pdfTxt(`${r.cidade||CIDADE_PADRAO}, ${Number(d)} de ${MESES[Number(mm)-1]} de ${a}.`), W-M, y, {align:'right'}); y+=16;
+  doc.setFontSize(11); doc.text(pdfTxt(`${r.cidade?r.cidade+', ':''}${Number(d)} de ${MESES[Number(mm)-1]} de ${a}.`), W-M, y, {align:'right'}); y+=16;
   // assinaturas
   if(y+44>H-14){ doc.addPage(); y=24; }
   const sw=(CW-14)/2;
@@ -1150,10 +1152,9 @@ function formMaquina(m){
       <label class="f"><span>Nome (aparece na aba)</span><input class="in" name="nome" required placeholder="Ex.: Caterpillar 924" value="${esc(m.nome||'')}"></label>
       <label class="f"><span>Categoria <em>(define o checklist da OS)</em></span><select class="in" name="categoria">${Object.entries(CATS).map(([k,v])=>`<option value="${k}" ${m.categoria===k?'selected':''}>${esc(v.nome)}</option>`).join('')}</select></label>
       <div class="grid2">
-        <label class="f"><span>Proprietário</span><select class="in" name="donoSel"><option value="">— escolher —</option>${DONOS.map(d=>`<option ${donoDe(m)===d?'selected':''}>${esc(d)}</option>`).join('')}<option value="__outro" ${donoDe(m)&&!DONOS.includes(donoDe(m))?'selected':''}>Outro…</option></select></label>
+        <label class="f"><span>Proprietário</span><input class="in" name="dono" list="dlDonos" placeholder="Nome do dono" value="${esc(donoDe(m))}"><datalist id="dlDonos">${donosCadastrados().map(d=>`<option value="${esc(d)}">`).join('')}</datalist></label>
         <label class="f"><span>Situação</span><select class="in" name="situacao">${Object.entries(SITUACOES).map(([k,v])=>`<option value="${k}" ${situacaoDe(m)===k?'selected':''}>${v}</option>`).join('')}</select></label>
       </div>
-      <label class="f" id="donoOutroWrap"><span>Nome do proprietário</span><input class="in" name="donoOutro" placeholder="Ex.: Fazenda" value="${esc(donoDe(m)&&!DONOS.includes(donoDe(m))?donoDe(m):'')}"></label>
       <label class="f"><span>Modelo / descrição curta</span><input class="in" name="tipo" placeholder="Ex.: Pá carregadeira • Amarela" value="${esc(m.tipo||'')}"></label>
       <div class="grid2">
         <label class="f"><span>Ano</span><input class="in" name="ano" inputmode="numeric" placeholder="Ex.: 2012" value="${esc(m.ano||'')}"></label>
@@ -1180,8 +1181,7 @@ function formMaquina(m){
   const tog=()=>{ const v=isVeic({categoria:f.categoria.value}); body.querySelectorAll('.only-veic').forEach(e=>e.hidden=!v); body.querySelectorAll('.only-maq').forEach(e=>e.hidden=v); };
   f.categoria.onchange=()=>{ tog(); if(!ed && !docs.some(d=>d.vence||d.prox)){ docs=docsPadrao(f.categoria.value); } renderDocs(); };
   tog();
-  const togDono=()=>{ $('#donoOutroWrap',body).hidden = f.donoSel.value!=='__outro'; };
-  f.donoSel.onchange=togDono; togDono();
+
   function renderDocs(){
     $('#docEd',body).innerHTML = docs.map((d,i)=>`<div class="doc-ed" data-i="${i}">
       <div class="de-top"><input class="in" data-k="nome" value="${esc(d.nome)}" placeholder="Item (ex.: Seguro)"><button type="button" class="pc-rm" aria-label="Remover">✕</button></div>
@@ -1200,7 +1200,7 @@ function formMaquina(m){
   const pf=photoPicker($('#pFoto',body),{multi:false, initial:m.foto?[m.foto]:[], label:'Câmera'});
   f.onsubmit=async e=>{
     e.preventDefault(); const foto=pf.get()[0]||null; const veic=isVeic({categoria:f.categoria.value});
-    const dono = f.donoSel.value==='__outro' ? f.donoOutro.value.trim() : f.donoSel.value;
+    const dono = f.dono.value.trim();
     const obj={...m, id:m.id||('m-'+uid()), dono, situacao:f.situacao.value, nome:f.nome.value.trim(), categoria:f.categoria.value, tipo:f.tipo.value.trim(), descricao:f.descricao.value.trim(),
       ano:f.ano.value.trim(), serie:veic?(m.serie||''):f.serie.value.trim(), placa:veic?f.placa.value.trim().toUpperCase():(m.placa||''), chassi:veic?f.chassi.value.trim().toUpperCase():(m.chassi||''),
       medidor:f.medidor.value, leituraAtual:parseLeitura(f.leituraAtual.value), foto,
