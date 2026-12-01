@@ -1,6 +1,6 @@
 'use strict';
 /* BM Sistemas — Controle de Frota — PWA offline. Dados ficam no aparelho (IndexedDB). */
-const APP_VERSION = '2.2.0';
+const APP_VERSION = '2.3.0';
 const MAX_PX = 1280, JPEG_Q = 0.8;
 
 /* Categorias: definem campos (série x chassi/placa), itens de vencimento e checklist da OS */
@@ -15,6 +15,13 @@ const CATS = {
   outro:{nome:'Outro equipamento', grupo:'maquina'},
 };
 const isVeic = (m)=> (CATS[m.categoria]||{}).grupo==='veiculo';
+/* Proprietários (custo e resultado separados por dono) e situação do equipamento */
+const DONOS = ['Cerâmica (CNPJ)','Bruno','Edison','Gilmara'];
+const SITUACOES = {ativo:'Ativo', parado:'Parado', vendido:'Vendido'};
+const donoDe = (m)=> (m.dono||'').trim();
+const situacaoDe = (m)=> SITUACOES[m.situacao] ? m.situacao : 'ativo';
+let filtroDono = localStorage.getItem('frota.filtroDono') || '';
+const passaFiltro = (m)=> !filtroDono || (filtroDono==='__sem' ? !donoDe(m) : donoDe(m)===filtroDono);
 
 const wm = (autor,licenca,arquivo,obs,aprox)=>({autor, licenca, url:'https://commons.wikimedia.org/wiki/File:'+arquivo, obs, aprox:!!aprox});
 const DEFAULT_MACHINES = [
@@ -54,6 +61,8 @@ const DEFAULT_MACHINES = [
   {id:'komatsu-d51ex', nome:'Komatsu D51EX-22', tipo:'Trator de esteira', categoria:'esteira', medidor:'h', foto:'img/komatsu-d51ex.jpg',
    descricao:'Trator de esteira Komatsu D51EX-22. Controle por horímetro.',
    credito:wm('Ermell','CC BY-SA 4.0','Komatsu_D51px-20180420-RM-161126.jpg','Foto aproximada: Komatsu D51PX (mesma série D51, versão de esteira larga).',true)},
+  {id:'mb-1620-munck', nome:'MB 1620 Munck', tipo:'Caminhão truck • Munck Hyva HB163 E4+2', categoria:'caminhao', medidor:'km', foto:null,
+   descricao:'Mercedes-Benz 1620 truck com guindauto (munck) Hyva HB163 E4+2, 5 estágios de lança. Capacidade real: conferir pela plaqueta e tabela de carga.', credito:null},
 ];
 const IDS_V1 = ['volvo-l90','case-w20e','saveiro','hilux-std','f250','jcb-426ex','axor-2644'];
 
@@ -63,12 +72,15 @@ const PECAS = ['Óleo do motor','Filtro de óleo','Filtro de ar','Filtro de comb
 function docsPadrao(cat){
   const veic = (CATS[cat]||{}).grupo==='veiculo';
   let n;
-  if(cat==='semireboque') n=['Licenciamento / CRLV','Seguro','IPVA','Revisão preventiva (freios e rolamentos)'];
-  else if(cat==='caminhao') n=['Licenciamento / CRLV','Seguro','IPVA','Tacógrafo (aferição)','Troca de óleo','Revisão preventiva'];
+  if(cat==='semireboque') n=['Licenciamento / CRLV','Seguro','IPVA','ANTT / RNTRC','AET (Autorização Especial de Trânsito)','Revisão preventiva (freios e rolamentos)'];
+  else if(cat==='caminhao') n=['Licenciamento / CRLV','Seguro','IPVA','Tacógrafo (aferição)','ANTT / RNTRC','AET (Autorização Especial de Trânsito)','Troca de óleo','Revisão preventiva'];
   else if(veic) n=['Licenciamento / CRLV','Seguro','IPVA','Troca de óleo','Revisão preventiva'];
   else n=['Revisão preventiva','Troca de óleo','NR-12 / inspeção de segurança'];
   return n.map(nome=>({id:uid(), nome, vence:'', prox:null, override:'', obs:''}));
 }
+/* Itens padrão extras por equipamento (ex.: munck) */
+function docsExtras(m){ return /munck|guindauto/i.test((m.nome||'')+' '+(m.tipo||'')) ? ['Munck: inspeção NR-11 / NR-12'] : []; }
+const nomesPadrao = (m)=> [...docsPadrao(m.categoria).map(d=>d.nome), ...docsExtras(m)];
 
 /* Checklists de OS (estilo concessionária) */
 const CK_LINHA_AMARELA = ['Motor: nível de óleo e vazamentos','Filtros (ar, óleo, combustível, hidráulico)','Arrefecimento / radiador','Sistema hidráulico: nível e vazamentos','Mangueiras e conexões','Correias'];
@@ -192,7 +204,7 @@ let alertas = [], alertMap = {}, semData = 0;
 async function seed(){
   const m = await getOne('meta','seeded');
   if(m) return;
-  let i=0; for(const x of DEFAULT_MACHINES){ await put('maquinas',{...x, padrao:true, ordem:i++, docs:docsPadrao(x.categoria), atualizadoEm:0}); }
+  let i=0; for(const x of DEFAULT_MACHINES){ await put('maquinas',{...x, padrao:true, ordem:i++, docs:[...docsPadrao(x.categoria), ...docsExtras(x).map(nome=>({id:uid(), nome, vence:'', prox:null, override:'', obs:''}))], atualizadoEm:0}); }
   await put('meta',{k:'seeded',v:true});
   await put('meta',{k:'seededIds',v:DEFAULT_MACHINES.map(x=>x.id)});
 }
@@ -211,7 +223,7 @@ async function migrar(){
   let ordem = Math.max(-1,...todas.map(x=>x.ordem??0))+1;
   for(const d of DEFAULT_MACHINES){
     if(known.includes(d.id) || todas.some(x=>x.id===d.id)) continue;
-    await put('maquinas',{...d, padrao:true, ordem:ordem++, docs:docsPadrao(d.categoria), atualizadoEm:0});
+    await put('maquinas',{...d, padrao:true, ordem:ordem++, docs:[...docsPadrao(d.categoria), ...docsExtras(d).map(nome=>({id:uid(), nome, vence:'', prox:null, override:'', obs:''}))], atualizadoEm:0});
   }
   await put('meta',{k:'seededIds',v:[...new Set([...known,...DEFAULT_MACHINES.map(x=>x.id)])]});
   for(const m of await getAll('maquinas')){
@@ -234,6 +246,7 @@ function leituraAtual(m, regs){
 function statusDoc(d, m, leit){
   if(d.override==='ok') return {st:'ok', txt:'Em dia', det:'definido manualmente'};
   if(d.override==='vencido') return {st:'venc', txt:'Vencido', det:'definido manualmente'};
+  if(d.override==='na') return {st:'na', txt:'Não possui', det:'não se aplica a este equipamento'};
   let st=null; const det=[];
   if(d.vence){
     const dias=Math.round((new Date(d.vence+'T00:00')-new Date(hoje()+'T00:00'))/864e5);
@@ -255,11 +268,12 @@ async function calcAlertas(){
   alertas=[]; alertMap={}; semData=0;
   for(const m of maquinas){
     const leit = leituraAtual(m, regs.filter(r=>r.maquinaId===m.id));
-    const a = alertMap[m.id] = {venc:0, prox:0, ok:0, leit};
+    const a = alertMap[m.id] = {venc:0, prox:0, ok:0, sem:0, leit};
+    if(situacaoDe(m)==='vendido') continue;
     for(const d of m.docs||[]){
       const s=statusDoc(d,m,leit);
       if(s.st==='venc'||s.st==='prox'){ a[s.st]++; alertas.push({m,d,s}); }
-      else if(s.st==='ok') a.ok++; else semData++;
+      else if(s.st==='ok') a.ok++; else if(s.st==='sem'){ a.sem++; semData++; }
     }
   }
   alertas.sort((x,y)=>RANK[y.s.st]-RANK[x.s.st]);
@@ -298,7 +312,8 @@ function renderTabs(){
   const el=$('#tabs');
   el.innerHTML = `<button class="tab nav" data-id="__home" aria-selected="${atual==='__home'}">🏠 Início</button>`
     + `<button class="tab nav" data-id="__alertas" aria-selected="${atual==='__alertas'}">⚠️ Alertas${alertas.length?`<span class="bdg ${alertas.some(x=>x.s.st==='venc')?'venc':'prox'}">${alertas.length}</span>`:''}</button>`
-    + maquinas.map(m=>`<button class="tab" role="tab" data-id="${esc(m.id)}" aria-selected="${m.id===atual}"><img ${imgAttr(m.foto)} alt="">${esc(m.nome)}${badgeHTML(m.id)}</button>`).join('')
+    + `<button class="tab nav" data-id="__docs" aria-selected="${atual==='__docs'}">📄 Documentos</button>`
+    + maquinas.filter(m=>situacaoDe(m)!=='vendido').map(m=>`<button class="tab" role="tab" data-id="${esc(m.id)}" aria-selected="${m.id===atual}">${m.foto?`<img ${imgAttr(m.foto)} alt="">`:''}${esc(m.nome)}${badgeHTML(m.id)}</button>`).join('')
     + `<button class="tab add" id="tabAdd">＋ Novo</button>`;
   el.querySelectorAll('.tab[data-id]').forEach(b=>b.onclick=()=>selecionar(b.dataset.id));
   $('#tabAdd').onclick=()=>formMaquina();
@@ -312,29 +327,89 @@ async function selecionar(id){
 async function renderMain(){
   if(atual==='__home') return renderHome();
   if(atual==='__alertas') return renderAlertas();
+  if(atual==='__docs') return renderDocumentos();
   const m = maquinas.find(x=>x.id===atual);
   if(!m) return renderHome();
   return renderMaquina(m);
 }
+/* Filtro por proprietário (chips) */
+function chipsDono(){
+  const usados=[...new Set(maquinas.map(donoDe).filter(Boolean))];
+  const lista=[...DONOS, ...usados.filter(d=>!DONOS.includes(d))];
+  const semDono=maquinas.some(m=>!donoDe(m));
+  const chip=(v,t)=>`<button class="chip" data-dono="${esc(v)}" aria-pressed="${filtroDono===v}">${esc(t)}</button>`;
+  return `<div class="chips">${chip('','Todos')}${lista.map(d=>chip(d,d)).join('')}${semDono?chip('__sem','Sem dono'):''}</div>`;
+}
+function ligarChips(root, rerender){
+  root.querySelectorAll('.chip[data-dono]').forEach(b=>b.onclick=()=>{ filtroDono=b.dataset.dono; localStorage.setItem('frota.filtroDono',filtroDono); rerender(); });
+}
+function cardHTML(m){
+  const sit=situacaoDe(m), dono=donoDe(m);
+  const sub=[m.placa, dono].filter(Boolean).join(' · ') || m.tipo || CATS[m.categoria]?.nome || '';
+  return `<button class="card ${sit}" data-id="${esc(m.id)}"><div class="cimg">${m.foto?`<img ${imgAttr(m.foto)} alt="" loading="lazy">`:`<span class="noimg">${esc((m.nome||'?').slice(0,2).toUpperCase())}</span>`}${sit==='vendido'?'<span class="bdg sit">Vendido</span>':badgeHTML(m.id,true)}${sit==='parado'?'<span class="bdg sit parado">Parado</span>':''}</div>
+      <div class="cb"><b>${esc(m.nome)}</b><small>${esc(sub)}</small></div></button>`;
+}
 function renderHome(){
   const main=$('#main');
   const nv=alertas.filter(x=>x.s.st==='venc').length, np=alertas.length-nv;
+  const vis=maquinas.filter(passaFiltro);
+  const ativos=vis.filter(m=>situacaoDe(m)!=='vendido'), vendidos=vis.filter(m=>situacaoDe(m)==='vendido');
   main.innerHTML=`<div class="wrap">
-    <div class="home-head"><div><h2>Equipamentos</h2><small>${maquinas.length} cadastrados</small></div>
+    <div class="home-head"><div><h2>Equipamentos</h2><small>${ativos.length} em uso${vendidos.length?` · ${vendidos.length} vendido${vendidos.length>1?'s':''}`:''}</small></div>
       <button class="sum ${nv?'venc':np?'prox':'ok'}" id="hAl">${alertas.length?`⚠️ ${nv} vencido${nv!==1?'s':''} · ${np} em breve`:'✔ Tudo em dia'}</button></div>
-    <div class="grid">${maquinas.map(m=>`<button class="card" data-id="${esc(m.id)}"><div class="cimg">${m.foto?`<img ${imgAttr(m.foto)} alt="" loading="lazy">`:''}${badgeHTML(m.id,true)}</div>
-      <div class="cb"><b>${esc(m.nome)}</b><small>${esc(m.tipo||CATS[m.categoria]?.nome||'')}</small></div></button>`).join('')}
+    ${chipsDono()}
+    <div class="grid">${ativos.map(cardHTML).join('')}
       <button class="card add" id="hAdd"><b>＋</b><span>Novo equipamento</span></button></div>
+    ${vendidos.length?`<h3 class="sec">Vendidos (${vendidos.length})</h3><div class="grid">${vendidos.map(cardHTML).join('')}</div>`:''}
   </div>`;
   main.querySelectorAll('.card[data-id]').forEach(b=>b.onclick=()=>selecionar(b.dataset.id));
   $('#hAdd').onclick=()=>formMaquina();
   $('#hAl').onclick=()=>selecionar('__alertas');
+  ligarChips(main, renderHome);
+}
+/* Quadro de documentos por proprietário (substitui a planilha de cores) */
+const SIGLA = (nome)=>{ const n=nome.toLowerCase();
+  if(n.includes('crlv')||n.includes('licenc')) return 'CRLV'; if(n.includes('ipva')) return 'IPVA'; if(n.includes('seguro')) return 'Seguro';
+  if(n.includes('tacóg')||n.includes('tacog')) return 'Tacógrafo'; if(n.includes('antt')) return 'ANTT'; if(n.includes('aet')) return 'AET';
+  if(n.includes('munck')) return 'Munck'; if(n.includes('nr-12')) return 'NR-12'; if(n.includes('óleo')) return 'Óleo'; if(n.includes('revis')) return 'Revisão';
+  return nome.length>14?nome.slice(0,13)+'…':nome; };
+async function renderDocumentos(){
+  const main=$('#main');
+  const regs=await getAll('revisoes');
+  const vis=maquinas.filter(m=>passaFiltro(m) && situacaoDe(m)!=='vendido');
+  const grupos={}; for(const m of vis){ const g=donoDe(m)||'Sem dono definido'; (grupos[g]=grupos[g]||[]).push(m); }
+  const ordemG=[...DONOS, ...Object.keys(grupos).filter(g=>!DONOS.includes(g)&&g!=='Sem dono definido'), 'Sem dono definido'].filter(g=>grupos[g]);
+  const linha=(m)=>{ const leit=leituraAtual(m, regs.filter(r=>r.maquinaId===m.id));
+    const its=(m.docs||[]).map(d=>({d,s:statusDoc(d,m,leit)}));
+    return `<button class="item dq" data-id="${esc(m.id)}"><div class="meta"><b>${esc(m.nome)}${situacaoDe(m)==='parado'?' <span class="pill sem">Parado</span>':''}</b><span>${esc([m.placa, CATS[m.categoria]?.nome].filter(Boolean).join(' · '))}</span>
+      <div class="dq-p">${its.length?its.map(({d,s})=>`<span class="pill ${s.st}" title="${esc(d.nome+' — '+s.txt)}">${esc(SIGLA(d.nome))}</span>`).join(''):'<span class="pill sem">sem itens</span>'}</div></div></button>`; };
+  main.innerHTML=`<div class="wrap">
+    <h2 class="ttl">📄 Documentos por proprietário</h2>
+    <p class="note"><span class="pill ok">em dia</span> <span class="pill prox">vence em breve</span> <span class="pill venc">vencido</span> <span class="pill na">não possui</span> <span class="pill sem">sem data</span> — toque no equipamento para ver detalhes; ✎ para preencher.</p>
+    ${chipsDono()}
+    ${ordemG.map(g=>`<h3 class="sec">${esc(g)} (${grupos[g].length})</h3><div class="list">${grupos[g].map(linha).join('')}</div>`).join('') || '<div class="empty">Nenhum equipamento neste filtro.</div>'}
+    <button class="btn ghost mt8" id="bCsv">⬇️ Exportar planilha (CSV)</button>
+  </div>`;
+  main.querySelectorAll('.item.dq').forEach(b=>b.onclick=()=>selecionar(b.dataset.id));
+  ligarChips(main, renderDocumentos);
+  $('#bCsv').onclick=()=>exportarCSV(regs);
+}
+function exportarCSV(regs){
+  const q=(v)=>`"${String(v??'').replace(/"/g,'""')}"`;
+  const rows=[['Proprietário','Equipamento','Situação','Categoria','Placa','Chassi/Série','Item','Vencimento','Próx. leitura','Status','Detalhe']];
+  for(const m of maquinas.filter(passaFiltro)){ const leit=leituraAtual(m, regs.filter(r=>r.maquinaId===m.id));
+    const base=[donoDe(m)||'Sem dono', m.nome, SITUACOES[situacaoDe(m)], CATS[m.categoria]?.nome||'', m.placa||'', m.chassi||m.serie||''];
+    const docs=m.docs||[]; if(!docs.length) rows.push([...base,'','','','','']);
+    for(const d of docs){ const s=statusDoc(d,m,leit); rows.push([...base, d.nome, d.vence?dataBR(d.vence):'', d.prox??'', s.txt, s.det]); } }
+  const csv='\ufeff'+rows.map(r=>r.map(q).join(';')).join('\r\n');
+  const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
+  a.download=`documentos-frota-${hoje()}.csv`; document.body.appendChild(a); a.click(); a.remove(); toast('Planilha exportada ✔');
 }
 function renderAlertas(){
   const main=$('#main');
   const venc=alertas.filter(x=>x.s.st==='venc'), prox=alertas.filter(x=>x.s.st==='prox');
-  const row=(x)=>`<button class="item al" data-id="${esc(x.m.id)}"><img class="th" ${imgAttr(x.m.foto)} alt="">
-    <div class="meta"><b>${esc(x.d.nome)}</b><span>${esc(x.m.nome)}</span><span>${esc(x.s.det)}</span></div>${pill(x.s)}</button>`;
+  const row=(x)=>`<button class="item al" data-id="${esc(x.m.id)}">${x.m.foto?`<img class="th" ${imgAttr(x.m.foto)} alt="">`:`<span class="th noimg">${esc((x.m.nome||'?').slice(0,2).toUpperCase())}</span>`}
+    <div class="meta"><b>${esc(x.d.nome)}</b><span>${esc(x.m.nome)}${donoDe(x.m)?' · '+esc(donoDe(x.m)):''}</span><span>${esc(x.s.det)}</span></div>${pill(x.s)}</button>`;
   const podeNotif = ('Notification' in window) && Notification.permission==='default';
   main.innerHTML=`<div class="wrap">
     <h2 class="ttl">⚠️ Alertas de vencimento</h2>
@@ -358,7 +433,7 @@ async function renderMaquina(m){
   const leit = leituraAtual(m, regs);
   const veic = isVeic(m);
   const docs = (m.docs||[]).map(d=>({d, s:statusDoc(d,m,leit)}));
-  const nOS = regs.filter(r=>r.tipo==='os').length;
+  const nOS = regs.filter(r=>r.tipo==='os').length, nRec = regs.filter(r=>r.tipo==='recibo').length;
   main.innerHTML = `
     <section class="hero">${m.foto?`<img ${imgAttr(m.foto)} alt="${esc(m.nome)}">`:''}
       <button class="icon-btn edit" id="bEditM" aria-label="Editar equipamento">✎</button>
@@ -372,9 +447,12 @@ async function renderMaquina(m){
         <div class="stat"><small>${medidorNome(m)} atual</small><b>${leit!=null?num(leit)+' '+unidade(m):'—'}</b></div>
       </div>
       <button class="btn pri" id="bOS">📋 Nova Ordem de Serviço</button>
+      <button class="btn dark mt8" id="bRecibo">🧾 Novo recibo de pagamento</button>
       <button class="btn ghost mt8" id="bNova">＋ Registro rápido de revisão</button>
       <h3 class="sec">Dados do equipamento <button class="lnk" id="bEdD">✎ editar</button></h3>
       <dl class="kv">
+        <div><dt>Proprietário</dt><dd>${esc(donoDe(m)||'—')}</dd></div>
+        <div><dt>Situação</dt><dd>${esc(SITUACOES[situacaoDe(m)])}</dd></div>
         <div><dt>Categoria</dt><dd>${esc(CATS[m.categoria]?.nome||'—')}</dd></div>
         <div><dt>Ano</dt><dd>${esc(m.ano||'—')}</dd></div>
         ${veic?`<div><dt>Placa</dt><dd>${esc(m.placa||'—')}</dd></div><div><dt>Chassi</dt><dd>${esc(m.chassi||'—')}</dd></div>`
@@ -382,17 +460,21 @@ async function renderMaquina(m){
       </dl>
       <h3 class="sec">Documentos e vencimentos</h3>
       <div class="docs">${docs.length?docs.map(({d,s})=>`<div class="doc ${s.st}"><div><b>${esc(d.nome)}</b><small>${esc(s.det)}</small></div>${pill(s)}</div>`).join(''):`<div class="empty">Nenhum item. Toque em ✎ para adicionar.</div>`}</div>
-      <h3 class="sec">Histórico ${nOS?`· ${nOS} OS`:''}</h3>
+      <h3 class="sec">Histórico ${nOS?`· ${nOS} OS`:''}${nRec?` · ${nRec} recibo${nRec>1?'s':''}`:''}</h3>
       <div class="list" id="hist">${regs.length?regs.map(r=>itemRev(m,r)).join(''):`<div class="empty">Nenhum registro ainda.<br>Toque em <b>Nova Ordem de Serviço</b> para começar.</div>`}</div>
       ${m.credito?`<p class="credit-line">Foto: ${esc(m.credito.autor)} — ${esc(m.credito.licenca)}${m.credito.obs?' · '+esc(m.credito.obs):''}</p>`:''}
     </div>`;
   $('#bOS').onclick=()=>formOS(m);
   $('#bNova').onclick=()=>formRevisao(m);
+  $('#bRecibo').onclick=()=>formRecibo(m);
   $('#bEditM').onclick=()=>formMaquina(m);
   $('#bEdD').onclick=()=>formMaquina(m);
-  main.querySelectorAll('.item').forEach(b=>b.onclick=async()=>{ const r=await getOne('revisoes',b.dataset.id); if(r && r.tipo==='os') detalheOS(m,r); else detalhe(m,r); });
+  main.querySelectorAll('.item').forEach(b=>b.onclick=async()=>{ const r=await getOne('revisoes',b.dataset.id); if(r && r.tipo==='os') detalheOS(m,r); else if(r && r.tipo==='recibo') detalheRecibo(m,r); else detalhe(m,r); });
 }
 function itemRev(m,r){
+  if(r.tipo==='recibo') return `<button class="item" data-id="${esc(r.id)}">${(r.fotosMaquina&&r.fotosMaquina[0])?`<img class="th" ${imgAttr(r.fotosMaquina[0])} alt="">`:`<div class="th th-os">🧾</div>`}
+    <div class="meta"><b><span class="tag-os rec">Recibo ${pad4(r.numero)}</span> ${dataBR(r.data)}</b><span>${esc(r.recebedor||'—')} · ${esc(r.forma||'')}</span><span>${esc(r.referente||'—')}</span></div>
+    <div class="cost">${brl(r.valor)}</div></button>`;
   const th = (r.fotosMaquina&&r.fotosMaquina[0]) || r.fotoMedidor;
   const os = r.tipo==='os';
   const nok = os ? (r.checklist||[]).filter(c=>c.st==='nok').length : 0;
@@ -688,10 +770,12 @@ function detalheOS(m,r){
     <div class="stack">
       <button class="btn pri" id="bPDF">📄 Gerar PDF</button>
       <button class="btn dark" id="bShare">📤 Compartilhar resumo</button>
+      <button class="btn ghost" id="bRecOS">🧾 Gerar recibo de pagamento desta OS</button>
       <div class="btn-row"><button class="btn ghost" id="bEdit">✎ Editar</button><button class="btn danger" id="bDel">🗑️ Excluir</button></div>
     </div>`);
   body.querySelectorAll('.gallery img').forEach(i=>i.onclick=()=>verFoto(i.src));
   $('#bPDF',body).onclick=()=>pdfOS(m,r);
+  $('#bRecOS',body).onclick=()=>formRecibo(m, null, {osRef:r.numero, recebedor:r.mecanico||'', referente:`Serviço da OS ${pad4(r.numero)} — ${m.nome}`+(r.servicoExecutado?`: ${r.servicoExecutado}`:''), valor: valoresLiberados()?Number(r.custo)||null:null});
   $('#bShare',body).onclick=async()=>compartilharTexto(resumoOS(m,r), 'OS '+pad4(r.numero), (await Promise.all([r.fotoMedidor,...(r.fotosMaquina||[])].filter(Boolean).map(resolveBlob))).filter(b=>b && typeof b!=='string').map((b,i)=>new File([b],`OS-${pad4(r.numero)}-${i+1}.jpg`,{type:'image/jpeg'})));
   $('#bEdit',body).onclick=()=>formOS(m,r);
   $('#bDel',body).onclick=async()=>{ if(!confirm(`Excluir a OS ${pad4(r.numero)}? Isso não pode ser desfeito.`)) return; await deleteRecord('revisoes',r.id); fechar(); toast('OS excluída'); refresh(); };
@@ -870,6 +954,193 @@ async function pdfOS(m,r){
   $('#pShare',body).onclick=async()=>{ try{ await navigator.share({files:[file], title:`OS ${pad4(r.numero)} — ${m.nome}`}); }catch(e){ if(e.name!=='AbortError') toast('Não foi possível compartilhar'); } };
 }
 
+/* ---------- Recibo de pagamento (assinatura + PDF, igual à OS) ----------
+ * Fica no histórico do equipamento (store 'revisoes', tipo:'recibo').
+ * Assinaturas reutilizam os campos da OS para sincronizar com a nuvem:
+ * assinaturaResp = quem RECEBE (recebedor) · assinaturaMec = quem PAGA (pagador).
+ * O valor fica em 'valor' (não entra no "Total gasto", para não somar duas vezes com a OS). */
+const FORMAS_PAG = ['Pix','Dinheiro','Transferência','Cheque','Boleto','Cartão'];
+const CIDADE_PADRAO = 'São Miguel do Guamá - PA';
+function extenso(v){
+  v=Math.round((Number(v)||0)*100); const reais=Math.floor(v/100), cent=v%100;
+  const U=['','um','dois','três','quatro','cinco','seis','sete','oito','nove','dez','onze','doze','treze','quatorze','quinze','dezesseis','dezessete','dezoito','dezenove'];
+  const D=['','','vinte','trinta','quarenta','cinquenta','sessenta','setenta','oitenta','noventa'];
+  const C=['','cento','duzentos','trezentos','quatrocentos','quinhentos','seiscentos','setecentos','oitocentos','novecentos'];
+  const ate999=(n)=>{ if(n===0) return ''; if(n===100) return 'cem'; const c=Math.floor(n/100), r=n%100, p=[];
+    if(c) p.push(C[c]); if(r){ if(r<20) p.push(U[r]); else { p.push(D[Math.floor(r/10)]+(r%10?' e '+U[r%10]:'')); } } return p.join(' e '); };
+  const grande=(n)=>{ if(n===0) return 'zero'; const grupos=[]; let x=n; while(x>0){ grupos.push(x%1000); x=Math.floor(x/1000); }
+    const nomes=[['',''],['mil','mil'],['milhão','milhões'],['bilhão','bilhões']]; const partes=[];
+    for(let i=grupos.length-1;i>=0;i--){ const g=grupos[i]; if(!g) continue; let t = (i===1 && g===1) ? 'mil' : ate999(g)+(i?' '+(g===1?nomes[i][0]:nomes[i][1]):''); partes.push({t,g,i}); }
+    return partes.map((p,k)=>{ if(k===0) return p.t; const ult=k===partes.length-1; return ((ult && (p.g<100 || p.g%100===0)) ? ' e ' : ' ')+p.t; }).join(''); };
+  const out=[];
+  if(reais) out.push(grande(reais)+(reais===1?' real':((reais%1000000===0)?' de reais':' reais')));
+  if(cent) out.push(ate999(cent)+(cent===1?' centavo':' centavos'));
+  return out.length ? out.join(' e ') : 'zero reais';
+}
+function pagadorPadrao(m){ const d=donoDe(m); return (!d || d==='Cerâmica (CNPJ)') ? 'Cerâmica Menegalli' : d; }
+async function proximoNumeroRecibo(){ const all=await getAll('revisoes'); return all.filter(x=>x.tipo==='recibo').reduce((mx,x)=>Math.max(mx,Number(x.numero)||0),0)+1; }
+async function formRecibo(m, r, pre){
+  const ed=!!r; r=r||{...(pre||{})};
+  const numPrev = ed ? r.numero : await proximoNumeroRecibo();
+  const body = abrir(ed?`Editar recibo ${pad4(r.numero)}`:`Novo recibo — ${m.nome}`, `
+    <form id="fRec" autocomplete="off" novalidate>
+      <div class="os-head">${m.foto?`<img ${imgAttr(m.foto)} alt="">`:''}<div><small>Recibo de pagamento</small><b>Nº ${pad4(numPrev)}</b><span>${esc(m.nome)}${m.placa?' · '+esc(m.placa):''}</span></div></div>
+      <div class="grid2">
+        <label class="f"><span>Valor (R$) <em class="req">*</em></span><input class="in" name="valor" inputmode="decimal" placeholder="0,00" value="${r.valor?esc(Number(r.valor).toFixed(2).replace('.',',')):''}"></label>
+        <label class="f"><span>Data</span><input class="in" type="date" name="data" value="${esc(r.data||hoje())}"></label>
+      </div>
+      <p class="note" id="rExt"></p>
+      <label class="f"><span>Recebedor (quem recebe o dinheiro) <em class="req">*</em></span><input class="in" name="recebedor" list="dlMecR" placeholder="Nome de quem recebeu" value="${esc(r.recebedor||'')}"><datalist id="dlMecR"></datalist></label>
+      <label class="f"><span>CPF / CNPJ do recebedor</span><input class="in" name="recebedorDoc" inputmode="numeric" placeholder="opcional" value="${esc(r.recebedorDoc||'')}"></label>
+      <label class="f"><span>Pagador (quem paga)</span><input class="in" name="pagador" value="${esc(r.pagador||pagadorPadrao(m))}"></label>
+      <label class="f"><span>Referente a <em class="req">*</em></span><textarea class="in" name="referente" rows="2" placeholder="Ex.: mão de obra na troca da embreagem">${esc(r.referente||'')}</textarea></label>
+      <div class="grid2">
+        <label class="f"><span>Forma de pagamento</span><select class="in" name="forma">${FORMAS_PAG.map(x=>`<option ${ (r.forma||'Pix')===x?'selected':''}>${x}</option>`).join('')}</select></label>
+        <label class="f"><span>OS relacionada <em>(nº)</em></span><input class="in" name="osRef" inputmode="numeric" placeholder="opcional" value="${esc(r.osRef?String(r.osRef):'')}"></label>
+      </div>
+      <label class="f"><span>Cidade</span><input class="in" name="cidade" value="${esc(r.cidade||CIDADE_PADRAO)}"></label>
+      <label class="f"><span>Observações</span><textarea class="in" name="obs" rows="2" placeholder="opcional">${esc(r.observacoes||'')}</textarea></label>
+      <h3 class="sec">Comprovante</h3>
+      <div class="photo-pick" id="pComp"></div>
+      <h3 class="sec">Assinaturas</h3>
+      <label class="f" style="margin-bottom:6px"><span>Assinatura de quem recebe</span></label>
+      <div class="sigwrap" id="sigRec"></div>
+      <label class="f" style="margin-bottom:6px"><span>Assinatura de quem paga <em>(opcional)</em></span></label>
+      <div class="sigwrap" id="sigPag"></div>
+      <br><button class="btn pri" type="submit">💾 Salvar recibo</button>
+    </form>`);
+  fillMecanicos($('#dlMecR',body));
+  const f=$('#fRec',body);
+  const pComp = photoPicker($('#pComp',body),{multi:true, initial:r.fotosMaquina||[], label:'Câmera'});
+  const sRec = sigPad($('#sigRec',body), r.assinaturaResp);
+  const sPag = sigPad($('#sigPag',body), r.assinaturaMec);
+  const ext=()=>{ const v=parseValor(f.valor.value); $('#rExt',body).textContent = v ? `${brl(v)} (${extenso(v)})` : ''; };
+  f.valor.oninput=ext; ext();
+  f.onsubmit=async(e)=>{
+    e.preventDefault();
+    const valor=parseValor(f.valor.value);
+    if(!valor){ toast('Informe o valor'); f.valor.focus(); return; }
+    if(!f.recebedor.value.trim()){ toast('Informe quem recebeu'); f.recebedor.focus(); return; }
+    if(!f.referente.value.trim()){ toast('Informe a que se refere o pagamento'); f.referente.focus(); return; }
+    if(sRec.vazio() && !confirm('O recibo está sem a assinatura de quem recebeu. Salvar mesmo assim?')) return;
+    const numero = ed ? r.numero : await proximoNumeroRecibo();
+    const obj={...r, id:r.id||uid(), tipo:'recibo', numero, maquinaId:m.id, data:f.data.value||hoje(), valor,
+      recebedor:f.recebedor.value.trim(), recebedorDoc:f.recebedorDoc.value.trim(), pagador:f.pagador.value.trim(),
+      referente:f.referente.value.trim(), forma:f.forma.value, osRef:parseInt(f.osRef.value,10)||null, cidade:f.cidade.value.trim(),
+      observacoes:f.obs.value.trim(), fotosMaquina:pComp.get(), assinaturaResp:await sRec.get(), assinaturaMec:await sPag.get(),
+      criadoEm:r.criadoEm||Date.now(), atualizadoEm:Date.now()};
+    try{ await saveRecord('revisoes',obj); }catch(err){ alert('Erro ao salvar: '+err); return; }
+    toast(ed?`Recibo ${pad4(numero)} atualizado ✔`:`Recibo ${pad4(numero)} salvo ✔`);
+    await refresh(); detalheRecibo(m,obj);
+  };
+}
+function detalheRecibo(m,r){
+  const comp=(r.fotosMaquina||[]);
+  const body=abrir(`Recibo ${pad4(r.numero)} — ${m.nome}`, `
+    <div class="rec-valor"><small>Valor recebido</small><b>${brl(r.valor)}</b><span>${esc(extenso(r.valor))}</span></div>
+    <dl class="kv">
+      <div><dt>Data</dt><dd>${dataBR(r.data)}</dd></div>
+      <div><dt>Recebedor</dt><dd>${esc(r.recebedor||'—')}${r.recebedorDoc?`<br><small>${esc(r.recebedorDoc)}</small>`:''}</dd></div>
+      <div><dt>Pagador</dt><dd>${esc(r.pagador||'—')}</dd></div>
+      <div><dt>Forma</dt><dd>${esc(r.forma||'—')}</dd></div>
+      ${r.osRef?`<div><dt>OS</dt><dd>${pad4(r.osRef)}</dd></div>`:''}
+    </dl>
+    <div class="block"><small>Referente a</small>${esc(r.referente||'—')}</div>
+    ${r.observacoes?`<div class="block"><small>Observações</small>${esc(r.observacoes)}</div>`:''}
+    ${comp.length?`<div class="gallery">${comp.map((b,i)=>`<figure><img ${imgAttr(b)} alt="Comprovante ${i+1}"><figcaption>Comprovante ${i+1}</figcaption></figure>`).join('')}</div>`:''}
+    <div class="sigs">${[[r.assinaturaResp,'Recebedor',r.recebedor],[r.assinaturaMec,'Pagador',r.pagador]].map(([b,t,n])=>`<div>${b?`<img ${imgAttr(b)} alt="">`:'<div class="nosig">sem assinatura</div>'}<span>${esc(n||'—')}</span><small>${t}</small></div>`).join('')}</div>
+    <div class="stack">
+      <button class="btn pri" id="bPDF">📄 Gerar PDF</button>
+      <button class="btn dark" id="bShare">📤 Compartilhar resumo</button>
+      <div class="btn-row"><button class="btn ghost" id="bEdit">✎ Editar</button><button class="btn danger" id="bDel">🗑️ Excluir</button></div>
+    </div>`);
+  body.querySelectorAll('.gallery img').forEach(i=>i.onclick=()=>verFoto(i.src));
+  $('#bPDF',body).onclick=()=>pdfRecibo(m,r);
+  $('#bShare',body).onclick=()=>compartilharTexto(resumoRecibo(m,r), 'Recibo '+pad4(r.numero));
+  $('#bEdit',body).onclick=()=>formRecibo(m,r);
+  $('#bDel',body).onclick=async()=>{ if(!confirm(`Excluir o recibo ${pad4(r.numero)}? Isso não pode ser desfeito.`)) return; await deleteRecord('revisoes',r.id); fechar(); toast('Recibo excluído'); refresh(); };
+}
+function resumoRecibo(m,r){
+  return [`🧾 *Recibo ${pad4(r.numero)}*`, `💰 ${brl(r.valor)} (${extenso(r.valor)})`, `👤 Recebedor: ${r.recebedor||'—'}`, `🏢 Pagador: ${r.pagador||'—'}`,
+    `📅 ${dataBR(r.data)} · ${r.forma||''}`, `🚜 ${m.nome}${m.placa?' · '+m.placa:''}`, '', '*Referente a:* '+(r.referente||'—')].join('\n');
+}
+async function montarPDFRecibo(m, r){
+  const jsPDF = await ensurePDF();
+  const doc = new jsPDF({unit:'mm', format:'a4', compress:true});
+  const W=210, H=297, M=14, CW=W-2*M;
+  const NAVY=[15,27,45], AMB=[245,179,1], GR=[107,114,128];
+  const [logo, sRec, sPag] = await Promise.all([imgData('icons/icon-192.png',192,'image/png'), imgData(r.assinaturaResp,700), imgData(r.assinaturaMec,700)]);
+  doc.setFillColor(...NAVY); doc.rect(0,0,W,27,'F'); doc.setFillColor(...AMB); doc.rect(0,27,W,1.6,'F');
+  if(logo) doc.addImage(logo.data,'PNG',M,4.5,18,18,undefined,'FAST');
+  doc.setTextColor(255,255,255); doc.setFont('helvetica','bold'); doc.setFontSize(17); doc.text('BM Sistemas',M+22,13);
+  doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor(203,213,225); doc.text('Controle de Frota - Recibo de Pagamento',M+22,19);
+  doc.setTextColor(255,255,255); doc.setFont('helvetica','bold'); doc.setFontSize(12); doc.text('RECIBO',W-M,11,{align:'right'});
+  doc.setTextColor(...AMB); doc.setFontSize(20); doc.text('Nº '+pad4(r.numero),W-M,20.5,{align:'right'});
+  let y=38;
+  // caixa do valor
+  doc.setFillColor(254,243,199); doc.setDrawColor(...AMB); doc.roundedRect(W-M-70,y,70,16,2,2,'FD');
+  doc.setTextColor(...NAVY); doc.setFont('helvetica','bold'); doc.setFontSize(9); doc.text('VALOR',W-M-66,y+5.5);
+  doc.setFontSize(16); doc.text(pdfTxt(brl(r.valor)).replace(/ /g,' '),W-M-4,y+12,{align:'right'});
+  y+=26;
+  // texto corrido
+  const docTxt = r.recebedorDoc ? `, CPF/CNPJ ${r.recebedorDoc},` : '';
+  const txt = `Eu, ${r.recebedor||'________________'}${docTxt} declaro que recebi de ${r.pagador||'________________'} a importância de ${brl(r.valor).replace(/ /g,' ')} (${extenso(r.valor)}), referente a ${r.referente||'________________'}.`;
+  doc.setFont('helvetica','normal'); doc.setFontSize(12); doc.setTextColor(17,24,39);
+  const linhas=doc.splitTextToSize(pdfTxt(txt), CW); doc.text(linhas, M, y, {lineHeightFactor:1.6}); y+=linhas.length*12*0.3528*1.6+6;
+  doc.text(pdfTxt('Para clareza, firmo o presente recibo, dando plena e geral quitação do valor acima.'), M, y); y+=12;
+  // detalhes
+  const det=[['Forma de pagamento',r.forma||'-'],['Equipamento',m.nome+(m.placa?' - '+m.placa:'')]];
+  if(r.osRef) det.push(['Ordem de serviço','OS '+pad4(r.osRef)]);
+  if(r.observacoes) det.push(['Observações',r.observacoes]);
+  doc.autoTable({startY:y, margin:{left:M,right:M}, theme:'grid', body:det.map(([a,b])=>[pdfTxt(a),pdfTxt(b)]),
+    styles:{fontSize:10, cellPadding:2, lineColor:[209,213,219], lineWidth:0.2, textColor:[17,24,39]},
+    columnStyles:{0:{fontStyle:'bold', fillColor:[243,244,246], cellWidth:45}}});
+  y=doc.lastAutoTable.finalY+12;
+  const [a,mm,d]=(r.data||hoje()).split('-'); const MESES=['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
+  doc.setFontSize(11); doc.text(pdfTxt(`${r.cidade||CIDADE_PADRAO}, ${Number(d)} de ${MESES[Number(mm)-1]} de ${a}.`), W-M, y, {align:'right'}); y+=16;
+  // assinaturas
+  if(y+44>H-14){ doc.addPage(); y=24; }
+  const sw=(CW-14)/2;
+  [[sRec,r.recebedor,'Recebedor'+(r.recebedorDoc?' - '+r.recebedorDoc:'')],[sPag,r.pagador,'Pagador']].forEach(([s,nome,papel],k)=>{
+    const x=M+k*(sw+14);
+    if(s){ const bh2=24, k2=Math.min(sw/s.w, bh2/s.h), w=s.w*k2, h=s.h*k2; doc.addImage(s.data,'JPEG',x+(sw-w)/2,y+(bh2-h),w,h); }
+    doc.setDrawColor(17,24,39); doc.setLineWidth(0.3); doc.line(x,y+26,x+sw,y+26);
+    doc.setFont('helvetica','bold'); doc.setFontSize(10); doc.setTextColor(17,24,39); doc.text(pdfTxt(nome||'________________________'),x+sw/2,y+31,{align:'center'});
+    doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor(...GR); doc.text(pdfTxt(papel),x+sw/2,y+35.5,{align:'center'});
+  });
+  y+=44;
+  // comprovantes
+  const comps=(await Promise.all((r.fotosMaquina||[]).slice(0,3).map(b=>imgData(b,1000)))).filter(Boolean);
+  if(comps.length){
+    const ch=70, cw=(CW-8)/3;
+    if(y+ch+10>H-14){ doc.addPage(); y=20; }
+    doc.setFont('helvetica','bold'); doc.setFontSize(9); doc.setTextColor(...NAVY); doc.text('COMPROVANTE',M,y); y+=4;
+    comps.forEach((c,k)=>{ const x=M+k*(cw+4); doc.setFillColor(243,244,246); doc.rect(x,y,cw,ch,'F');
+      const s2=Math.min(cw/c.w, ch/c.h), w=c.w*s2, h=c.h*s2; doc.addImage(c.data,'JPEG',x+(cw-w)/2,y+(ch-h)/2,w,h); });
+  }
+  const n=doc.getNumberOfPages(), ger=new Date().toLocaleString('pt-BR');
+  for(let i=1;i<=n;i++){ doc.setPage(i); doc.setDrawColor(229,231,235); doc.setLineWidth(0.3); doc.line(M,H-10,W-M,H-10);
+    doc.setFont('helvetica','normal'); doc.setFontSize(7.5); doc.setTextColor(...GR);
+    doc.text(pdfTxt(`BM Sistemas - Recibo ${pad4(r.numero)} - ${m.nome}`),M,H-6);
+    doc.text(`Gerado em ${pdfTxt(ger)} - Página ${i}/${n}`,W-M,H-6,{align:'right'}); }
+  return doc.output('blob');
+}
+async function pdfRecibo(m,r){
+  toast('Gerando PDF…',4000);
+  let blob; try{ blob=await montarPDFRecibo(m,r); }catch(e){ alert('Não foi possível gerar o PDF: '+(e.message||e)); return; }
+  const nome=`Recibo-${pad4(r.numero)}-${(r.recebedor||m.nome).replace(/[^\w-]+/g,'-')}.pdf`;
+  const file=new File([blob],nome,{type:'application/pdf'}), url=URL.createObjectURL(blob);
+  const body=abrir(`PDF do recibo ${pad4(r.numero)}`, `
+    <div class="block pdf-ok"><b>📄 ${esc(nome)}</b><br><small>${(blob.size/1024).toFixed(0)} KB · A4 · pronto para imprimir ou enviar</small></div>
+    <div class="stack">
+      <button class="btn pri" id="pShare">📤 Compartilhar PDF (WhatsApp, e-mail…)</button>
+      <a class="btn dark" href="${url}" download="${esc(nome)}">⬇️ Baixar PDF</a>
+      <a class="btn ghost" href="${url}" target="_blank" rel="noopener">🖨️ Abrir para imprimir</a>
+    </div>`);
+  if(!(navigator.canShare && navigator.canShare({files:[file]}))) $('#pShare',body).hidden=true;
+  $('#pShare',body).onclick=async()=>{ try{ await navigator.share({files:[file], title:`Recibo ${pad4(r.numero)}`}); }catch(e){ if(e.name!=='AbortError') toast('Não foi possível compartilhar'); } };
+}
+
 /* ---------- equipamentos ---------- */
 function formMaquina(m){
   const ed=!!m; m=m||{medidor:'h', categoria:'carregadeira'};
@@ -878,6 +1149,11 @@ function formMaquina(m){
     <form id="fMaq" autocomplete="off">
       <label class="f"><span>Nome (aparece na aba)</span><input class="in" name="nome" required placeholder="Ex.: Caterpillar 924" value="${esc(m.nome||'')}"></label>
       <label class="f"><span>Categoria <em>(define o checklist da OS)</em></span><select class="in" name="categoria">${Object.entries(CATS).map(([k,v])=>`<option value="${k}" ${m.categoria===k?'selected':''}>${esc(v.nome)}</option>`).join('')}</select></label>
+      <div class="grid2">
+        <label class="f"><span>Proprietário</span><select class="in" name="donoSel"><option value="">— escolher —</option>${DONOS.map(d=>`<option ${donoDe(m)===d?'selected':''}>${esc(d)}</option>`).join('')}<option value="__outro" ${donoDe(m)&&!DONOS.includes(donoDe(m))?'selected':''}>Outro…</option></select></label>
+        <label class="f"><span>Situação</span><select class="in" name="situacao">${Object.entries(SITUACOES).map(([k,v])=>`<option value="${k}" ${situacaoDe(m)===k?'selected':''}>${v}</option>`).join('')}</select></label>
+      </div>
+      <label class="f" id="donoOutroWrap"><span>Nome do proprietário</span><input class="in" name="donoOutro" placeholder="Ex.: Fazenda" value="${esc(donoDe(m)&&!DONOS.includes(donoDe(m))?donoDe(m):'')}"></label>
       <label class="f"><span>Modelo / descrição curta</span><input class="in" name="tipo" placeholder="Ex.: Pá carregadeira • Amarela" value="${esc(m.tipo||'')}"></label>
       <div class="grid2">
         <label class="f"><span>Ano</span><input class="in" name="ano" inputmode="numeric" placeholder="Ex.: 2012" value="${esc(m.ano||'')}"></label>
@@ -893,6 +1169,7 @@ function formMaquina(m){
       <h3 class="sec">Documentos e vencimentos</h3>
       <p class="note">Preencha a <b>data de vencimento</b> e/ou a <b>próxima leitura</b> (horas ou km). O status é automático; se precisar, force <b>Em dia</b> ou <b>Vencido</b>.</p>
       <div id="docEd"></div>
+      <div class="chips" id="docSug"></div>
       <button type="button" class="btn ghost" id="docAdd">＋ Adicionar item</button>
       <h3 class="sec">Foto</h3>
       <div class="photo-pick" id="pFoto"></div><br>
@@ -901,14 +1178,19 @@ function formMaquina(m){
     </form>`);
   const f=$('#fMaq',body);
   const tog=()=>{ const v=isVeic({categoria:f.categoria.value}); body.querySelectorAll('.only-veic').forEach(e=>e.hidden=!v); body.querySelectorAll('.only-maq').forEach(e=>e.hidden=v); };
-  f.categoria.onchange=()=>{ tog(); if(!ed && !docs.some(d=>d.vence||d.prox)){ docs=docsPadrao(f.categoria.value); renderDocs(); } };
+  f.categoria.onchange=()=>{ tog(); if(!ed && !docs.some(d=>d.vence||d.prox)){ docs=docsPadrao(f.categoria.value); } renderDocs(); };
   tog();
+  const togDono=()=>{ $('#donoOutroWrap',body).hidden = f.donoSel.value!=='__outro'; };
+  f.donoSel.onchange=togDono; togDono();
   function renderDocs(){
     $('#docEd',body).innerHTML = docs.map((d,i)=>`<div class="doc-ed" data-i="${i}">
       <div class="de-top"><input class="in" data-k="nome" value="${esc(d.nome)}" placeholder="Item (ex.: Seguro)"><button type="button" class="pc-rm" aria-label="Remover">✕</button></div>
       <div class="de-row"><label><small>Vence em</small><input class="in" type="date" data-k="vence" value="${esc(d.vence||'')}"></label>
       <label><small>Próx. leitura</small><input class="in" data-k="prox" inputmode="decimal" placeholder="h / km" value="${esc(fmtNum(d.prox))}"></label>
-      <label><small>Status</small><select class="in" data-k="override"><option value="">Automático</option><option value="ok" ${d.override==='ok'?'selected':''}>Em dia</option><option value="vencido" ${d.override==='vencido'?'selected':''}>Vencido</option></select></label></div></div>`).join('') || `<p class="note">Nenhum item.</p>`;
+      <label><small>Status</small><select class="in" data-k="override"><option value="">Automático</option><option value="ok" ${d.override==='ok'?'selected':''}>Em dia</option><option value="vencido" ${d.override==='vencido'?'selected':''}>Vencido</option><option value="na" ${d.override==='na'?'selected':''}>Não possui</option></select></label></div></div>`).join('') || `<p class="note">Nenhum item.</p>`;
+    const faltam=nomesPadrao({categoria:f.categoria.value, nome:f.nome.value, tipo:f.tipo.value}).filter(n=>!docs.some(d=>d.nome.trim().toLowerCase()===n.toLowerCase()));
+    $('#docSug',body).innerHTML = faltam.length ? `<small class="sug-t">Itens padrão que faltam:</small>`+faltam.map(n=>`<button type="button" class="chip" data-sug="${esc(n)}">＋ ${esc(n)}</button>`).join('') : '';
+    $('#docSug',body).querySelectorAll('[data-sug]').forEach(b=>b.onclick=()=>{ docs.push({id:uid(),nome:b.dataset.sug,vence:'',prox:null,override:'',obs:''}); renderDocs(); });
     $('#docEd',body).querySelectorAll('.doc-ed').forEach(el=>{ const i=+el.dataset.i;
       el.querySelectorAll('[data-k]').forEach(inp=>inp.oninput=inp.onchange=()=>{ const k=inp.dataset.k; docs[i][k]= k==='prox'?parseBR(inp.value):inp.value; });
       el.querySelector('.pc-rm').onclick=()=>{ docs.splice(i,1); renderDocs(); }; });
@@ -918,7 +1200,8 @@ function formMaquina(m){
   const pf=photoPicker($('#pFoto',body),{multi:false, initial:m.foto?[m.foto]:[], label:'Câmera'});
   f.onsubmit=async e=>{
     e.preventDefault(); const foto=pf.get()[0]||null; const veic=isVeic({categoria:f.categoria.value});
-    const obj={...m, id:m.id||('m-'+uid()), nome:f.nome.value.trim(), categoria:f.categoria.value, tipo:f.tipo.value.trim(), descricao:f.descricao.value.trim(),
+    const dono = f.donoSel.value==='__outro' ? f.donoOutro.value.trim() : f.donoSel.value;
+    const obj={...m, id:m.id||('m-'+uid()), dono, situacao:f.situacao.value, nome:f.nome.value.trim(), categoria:f.categoria.value, tipo:f.tipo.value.trim(), descricao:f.descricao.value.trim(),
       ano:f.ano.value.trim(), serie:veic?(m.serie||''):f.serie.value.trim(), placa:veic?f.placa.value.trim().toUpperCase():(m.placa||''), chassi:veic?f.chassi.value.trim().toUpperCase():(m.chassi||''),
       medidor:f.medidor.value, leituraAtual:parseLeitura(f.leituraAtual.value), foto,
       docs:docs.filter(d=>d.nome.trim()).map(d=>({...d, nome:d.nome.trim()})),
@@ -1266,7 +1549,7 @@ $('#btnValores').onclick=()=>{ if(!(window.Cloud&&Cloud.isAdmin&&Cloud.isAdmin()
 (async()=>{
   try{ await seed(); await migrar(); await loadMaquinas(); await calcAlertas(); }catch(e){ $('#main').innerHTML=`<div class="wrap"><div class="empty">Não foi possível abrir o banco de dados do navegador.<br>${esc(e)}</div></div>`; return; }
   const saved=localStorage.getItem('frota.atual');
-  atual = (saved==='__home'||saved==='__alertas'||maquinas.some(m=>m.id===saved)) ? saved : '__home';
+  atual = (saved==='__home'||saved==='__alertas'||saved==='__docs'||maquinas.some(m=>m.id===saved)) ? saved : '__home';
   const cloud = window.Cloud ? await Cloud.init({
     getAll, getOne, put, del,
     onStatus:()=>renderCloudBtn(),

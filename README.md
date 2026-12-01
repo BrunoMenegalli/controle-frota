@@ -6,6 +6,9 @@ App web (PWA) para registrar revisões e manutenção da frota pelo celular: fot
 - **Dados do equipamento**: ano, nº de série (máquinas), placa e chassi (veículos).
 - **Documentos e vencimentos** (CRLV, seguro, IPVA, tacógrafo, revisão, troca de óleo, NR-12, itens livres) por data e/ou horímetro/km, com status automático ou manual e **alertas** (abas, tela Alertas, aviso ao abrir o app).
 - Tela inicial com todos os equipamentos e selos de alerta.
+- **Proprietário** (Cerâmica CNPJ, Bruno, Edison, Gilmara ou outro) e **situação** (ativo, parado, vendido) por equipamento, com filtro por dono. Vendidos saem dos alertas.
+- Aba **📄 Documentos**: quadro por proprietário com as cores de status (em dia, vence em breve, vencido, não possui, sem data) e exportação para planilha (CSV). Caminhões e pranchas já trazem ANTT/RNTRC e AET; status **Não possui** para itens que não se aplicam.
+- **Recibo de pagamento** no painel de cada equipamento (ou a partir de uma OS): valor por extenso, recebedor, pagador, forma de pagamento, comprovante, assinatura na tela e PDF A4 para compartilhar ou imprimir. O valor do recibo não entra no "Total gasto" (evita somar duas vezes com a OS) e não é mascarado pelo PIN.
 - Funciona offline e pode ser instalado na tela inicial.
 - **Os dados ficam salvos no próprio aparelho** (IndexedDB do navegador). Use *Menu → Exportar backup* para guardar uma cópia ou passar para outro celular (*Importar backup*).
 
