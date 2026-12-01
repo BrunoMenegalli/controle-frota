@@ -161,7 +161,8 @@ const esc = (s)=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>
 const uid = ()=> Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const brl = (n)=> (Number(n)||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 function valoresLiberados(){ return !!(window.Cloud && Cloud.isAdmin && Cloud.isAdmin() && Cloud.valoresLiberados && Cloud.valoresLiberados()); }
-function brlVis(n){ return valoresLiberados() ? brl(n) : 'R$ ****'; }
+function valoresVisiveis(){ return valoresLiberados() || !!(window.Cloud && Cloud.valoresEquipe && Cloud.valoresEquipe()); }
+function brlVis(n){ return valoresVisiveis() ? brl(n) : 'R$ ****'; }
 function recVis(r){ return (window.Cloud && Cloud.comValores) ? Cloud.comValores(r) : r; }
 function semFinanceiro(rec){
   if(!rec) return rec;
@@ -332,7 +333,7 @@ async function notificar(){
     else new Notification(title,{body, icon:'icons/icon-192.png'});
   }catch(e){}
 }
-async function refresh(){ await loadMaquinas(); await calcAlertas(); renderTabs(); await renderMain(); renderValoresBtn(); }
+async function refresh(){ if(window.Cloud && Cloud.carregarValoresEquipe){ try{ await Cloud.carregarValoresEquipe(); }catch(_){} } await loadMaquinas(); await calcAlertas(); renderTabs(); await renderMain(); renderValoresBtn(); }
 
 /* ---------- abas / telas ---------- */
 function renderTabs(){
@@ -567,7 +568,7 @@ async function renderMaquina(m){
     <div class="wrap">
       <p class="desc">${esc(m.descricao||'')}</p>
       <div class="stats">
-        <div class="stat"><small>Total gasto</small><b>${valoresLiberados()?brl(total):(totalAcum!=null?brl(totalAcum):'R$ ****')}</b></div>
+        <div class="stat"><small>Total gasto</small><b>${valoresVisiveis()?brl(total):(totalAcum!=null?brl(totalAcum):'R$ ****')}</b></div>
         <div class="stat"><small>OS / revisões</small><b>${regs.length}</b></div>
         <div class="stat"><small>${medidorNome(m)} atual</small><b>${leit!=null?num(leit)+' '+unidade(m):'—'}</b></div>
       </div>
@@ -1021,7 +1022,7 @@ async function imgData(src, maxPx=1100, fmt='image/jpeg'){
   }catch(e){ return null; }
 }
 const pdfTxt = (s)=> String(s??'').replace(/[—–]/g,'-').replace(/[•·]/g,'-').replace(/[“”]/g,'"').replace(/[‘’]/g,"'").replace(/[^\x00-\xFF\n]/g,'');
-function brlPDF(n){ return valoresLiberados() ? pdfTxt(brl(n)).replace(/\u00a0/g,' ') : 'R$ ****'; }
+function brlPDF(n){ return valoresVisiveis() ? pdfTxt(brl(n)).replace(/\u00a0/g,' ') : 'R$ ****'; }
 
 async function montarPDF(m, r){
   r=recVis(r);

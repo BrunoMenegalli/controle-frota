@@ -634,6 +634,7 @@ window.Cloud = (() => {
 
   function lockValores() {
     unlockToken = null; unlockExp = 0; financeMap.clear();
+    if (!session) { equipeMap.clear(); equipeOk = false; }
     if (unlockTimer) { clearTimeout(unlockTimer); unlockTimer = null; }
     api && api.onValoresLocked && api.onValoresLocked();
   }
@@ -679,8 +680,27 @@ window.Cloud = (() => {
     if (error) { lockValores(); throw error; }
     for (const row of data || []) financeMap.set(row.revisao_id, row);
   }
+  const equipeMap = new Map(); let equipeEm = 0, equipeOk = false;
+  async function carregarValoresEquipe(force) {
+    if (!sb || !session || papel() !== 'assistente') { equipeOk = false; return false; }
+    if (!force && equipeOk && Date.now() - equipeEm < 60000) return true;
+    const { data, error } = await sb.rpc('frota_financeiro_equipe');
+    if (error) return equipeOk;
+    equipeMap.clear();
+    for (const row of data || []) equipeMap.set(row.revisao_id, row);
+    equipeOk = true; equipeEm = Date.now();
+    return true;
+  }
+  function valoresEquipe() { return equipeOk && papel() === 'assistente'; }
   function comValores(rec) {
     if (!rec) return rec;
+    if (!valoresLiberados() && valoresEquipe()) {
+      const f = equipeMap.get(rec.id);
+      const base = { ...rec, notasFiscais: null };
+      if (!f) return { ...base, custo: null, maoObra: null, totalPecas: null };
+      return { ...base, custo: f.custo != null ? Number(f.custo) : null, maoObra: f.mao_obra != null ? Number(f.mao_obra) : null,
+        totalPecas: f.total_pecas != null ? Number(f.total_pecas) : null, pecas: f.pecas || rec.pecas };
+    }
     if (!valoresLiberados()) {
       const o = { ...rec, custo: null, maoObra: null, totalPecas: null, notasFiscais: null };
       if (Array.isArray(o.pecas)) o.pecas = o.pecas.map((p) => (p && typeof p === 'object' ? { ...p, unit: null } : p));
@@ -806,6 +826,8 @@ window.Cloud = (() => {
     unlockValores,
     nomeUsuario,
     totaisPorMaquina,
+    carregarValoresEquipe,
+    valoresEquipe,
     lockValores,
     loadFinance,
     papel,
