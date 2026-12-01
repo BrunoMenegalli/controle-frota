@@ -124,6 +124,19 @@ window.Cloud = (() => {
         out.docs = arr;
         changed = true;
       }
+      if (Array.isArray(out.arquivos) && out.arquivos.some((a) => a && a.ref && typeof a.ref !== 'string')) {
+        const arr = [];
+        for (const a of out.arquivos) {
+          if (a && a.ref && typeof a.ref !== 'string') {
+            const t = a.ref.type || a.tipo || 'application/pdf';
+            const ext = t.includes('pdf') ? 'pdf' : t.includes('png') ? 'png' : t.includes('webp') ? 'webp' : 'jpg';
+            // pasta nf/: só o administrador lê (regra do armazenamento)
+            arr.push({ ...a, tipo: t, ref: await uploadBlob(a.ref, `nf/arq/${out.id}/${a.id}-${stamp}.${ext}`) });
+          } else arr.push(a);
+        }
+        out.arquivos = arr;
+        changed = true;
+      }
     } else if (store === 'revisoes') {
       if (out.fotoMedidor && typeof out.fotoMedidor !== 'string') {
         out.fotoMedidor = await uploadBlob(out.fotoMedidor, `rev/${out.id}/med-${stamp}.jpg`);

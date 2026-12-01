@@ -54,6 +54,12 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 - **Assistente:** lança e corrige equipamentos, documentos, revisões, OS, recibos, compras e saídas. Não vê custos, não finaliza OS, não altera OS finalizada e não exclui nada.
 - Regras no banco em `supabase/papel-assistente.sql` (já aplicado). Em **Gerenciar acessos** dá para liberar como Membro ou Assistente.
 
+## v3.0.0 — Aba "Arquivos e comprovantes" por equipamento
+- No equipamento (só administrador): **📁 Arquivos e comprovantes** reúne comprovantes de pagamento, notas/cupons, recibos, orçamentos, os anexos dos documentos (CRLV…) e as notas fiscais das OS.
+- **＋ adicionar**: PDF ou foto (vários de uma vez), com tipo, descrição, data e vínculo opcional a uma OS/recibo.
+- Cada arquivo: **Abrir / imprimir**, **Compartilhar / exportar**, **Baixar**, **Remover**.
+- Guardados em `nf/arq/<equipamento>/` — o armazenamento só deixa o administrador ler.
+
 ## v2.9.0 — Anexos nos documentos
 - Cada item de documento (CRLV, seguro, tacógrafo…) aceita **PDF ou foto** (até 10 MB): ✎ › 📎 Anexar.
 - No equipamento, o item mostra 📎 com **Abrir / Compartilhar-exportar / Baixar**.

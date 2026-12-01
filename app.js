@@ -442,24 +442,56 @@ async function renderDocumentos(){
   ligarChips(main, renderDocumentos);
   $('#bCsv').onclick=()=>exportarCSV(regs);
 }
-async function abrirAnexo(m, d){
-  toast('Abrindo anexo…');
-  const blob=await resolveBlob(d.anexo);
-  if(!blob || typeof blob==='string'){ toast('Não foi possível abrir o anexo (sem internet?)'); return; }
-  const tipo=d.anexoTipo||blob.type||'application/pdf';
+async function abrirAnexo(m, d){ return abrirArquivo(d.anexo, d.anexoNome, d.anexoTipo, d.nome+' — '+m.nome, `${d.nome}-${m.nome}`); }
+async function abrirArquivo(ref, nomeArq, tipoArq, titulo, base, onRemover){
+  toast('Abrindo arquivo…');
+  const blob=await resolveBlob(ref);
+  if(!blob || typeof blob==='string'){ toast('Não foi possível abrir o arquivo (sem internet ou sem permissão)'); return; }
+  const tipo=tipoArq||blob.type||'application/pdf';
   const ext=tipo.includes('pdf')?'pdf':tipo.includes('png')?'png':'jpg';
-  const nome=(d.anexoNome&&/\.[a-z0-9]{2,4}$/i.test(d.anexoNome))?d.anexoNome:`${d.nome}-${m.nome}`.replace(/[^\w-]+/g,'-')+'.'+ext;
+  const nome=(nomeArq&&/\.[a-z0-9]{2,4}$/i.test(nomeArq))?nomeArq:String(base||titulo||'arquivo').replace(/[^\w-]+/g,'-')+'.'+ext;
   const file=new File([blob],nome,{type:tipo}); const url=URL.createObjectURL(file);
-  const body=abrir(d.nome+' — '+m.nome, `
+  const body=abrir(titulo, `
     ${tipo.includes('pdf')?`<p class="note">📄 ${esc(nome)}</p>`:`<img src="${url}" alt="" style="width:100%;border-radius:8px">`}
     <div class="stack">
-      <a class="btn pri" href="${url}" target="_blank" rel="noopener">👁️ Abrir</a>
+      <a class="btn pri" href="${url}" target="_blank" rel="noopener">👁️ Abrir / imprimir</a>
       <button class="btn ghost" id="bAnxShare">📤 Compartilhar / exportar</button>
       <a class="btn ghost" href="${url}" download="${esc(nome)}">⬇️ Baixar arquivo</a>
+      ${onRemover?`<button class="btn danger" id="bAnxRm">🗑️ Remover este arquivo</button>`:''}
     </div>`);
   $('#bAnxShare',body).onclick=async()=>{
-    try{ if(navigator.canShare && navigator.canShare({files:[file]})){ await navigator.share({files:[file], title:d.nome+' — '+m.nome}); return; } }catch(e){ if(e.name==='AbortError') return; }
+    try{ if(navigator.canShare && navigator.canShare({files:[file]})){ await navigator.share({files:[file], title:titulo}); return; } }catch(e){ if(e.name==='AbortError') return; }
     const a=document.createElement('a'); a.href=url; a.download=nome; document.body.appendChild(a); a.click(); a.remove();
+  };
+  if(onRemover) $('#bAnxRm',body).onclick=async()=>{ if(!confirm('Remover este arquivo do equipamento?')) return; await onRemover(); };
+}
+const CAT_ARQ=['Comprovante de pagamento','Nota fiscal / cupom','Recibo','Orçamento / laudo','Documento do veículo','Outro'];
+function arquivosDe(m, regs){
+  const out=[];
+  (m.arquivos||[]).forEach(a=>out.push({src:'arq', id:a.id, titulo:a.desc||a.categoria||'Arquivo', cat:a.categoria||'Outro', data:a.data||'', ref:a.ref, nome:a.nome, tipo:a.tipo, revisaoId:a.revisaoId}));
+  (m.docs||[]).filter(d=>d.anexo).forEach(d=>out.push({src:'doc', id:d.id, titulo:d.nome, cat:'Documento do veículo', data:'', ref:d.anexo, nome:d.anexoNome, tipo:d.anexoTipo}));
+  if(valoresLiberados()) (regs||[]).forEach(r=>(r.notasFiscais||[]).forEach((nf,i)=>out.push({src:'nf', id:r.id+'#'+i, titulo:`Nota fiscal ${i+1} — ${r.tipo==='os'?'OS '+pad4(r.numero):dataBR(r.data)}`, cat:'Nota fiscal / cupom', data:r.data||'', ref:nf, tipo:'image/jpeg', revisaoId:r.id})));
+  return out.sort((a,b)=>(b.data||'').localeCompare(a.data||''));
+}
+function formArquivo(m, regs){
+  const oss=(regs||[]).filter(r=>r.tipo==='os'||r.tipo==='recibo'||r.tipo==='revisao'||!r.tipo);
+  const body=abrir('Adicionar arquivo — '+m.nome, `
+    <form id="fArq" class="stack">
+      <label class="f"><span>Tipo</span><select class="in" name="cat">${CAT_ARQ.map(c=>`<option>${esc(c)}</option>`).join('')}</select></label>
+      <label class="f"><span>Descrição</span><input class="in" name="desc" placeholder="Ex.: PIX para-brisa — Globo Parabrisas"></label>
+      <label class="f"><span>Data</span><input class="in" type="date" name="data" value="${hoje()}"></label>
+      <label class="f"><span>Vincular a (opcional)</span><select class="in" name="rev"><option value="">— nenhum —</option>${oss.map(r=>`<option value="${esc(r.id)}">${r.tipo==='os'?'OS '+pad4(r.numero):r.tipo==='recibo'?'Recibo '+pad4(r.numero):'Revisão'} · ${dataBR(r.data)}</option>`).join('')}</select></label>
+      <label class="f"><span>Arquivo(s) — PDF ou foto, até 10 MB cada</span><input class="in" type="file" name="arq" accept="application/pdf,image/*" multiple required></label>
+      <button class="btn pri" type="submit">💾 Salvar arquivo</button>
+      <p class="note">Fica guardado no equipamento para consulta e reimpressão. Só o administrador vê esta aba.</p>
+    </form>`);
+  $('#fArq',body).onsubmit=async e=>{
+    e.preventDefault(); const f=e.target; const fls=[...f.arq.files]; if(!fls.length) return;
+    if(fls.some(x=>x.size>10*1024*1024)){ toast('Algum arquivo passa de 10 MB'); return; }
+    const novos=fls.map(fl=>({id:'a'+uid(), categoria:f.cat.value, desc:f.desc.value.trim()||fl.name, data:f.data.value, revisaoId:f.rev.value||'', nome:fl.name, tipo:fl.type||'application/pdf', ref:fl, criadoEm:Date.now()}));
+    const atual=await getOne('maquinas',m.id)||m;
+    const obj={...atual, arquivos:[...(atual.arquivos||[]), ...novos]};
+    await saveRecord('maquinas',obj); fechar(); toast(novos.length>1?novos.length+' arquivos salvos ✔':'Arquivo salvo ✔'); await loadMaquinas(); selecionar(obj.id);
   };
 }
 function exportarCSV(regs){
@@ -503,6 +535,7 @@ async function renderMaquina(m){
   const veic = isVeic(m);
   const docs = (m.docs||[]).map(d=>({d, s:statusDoc(d,m,leit)}));
   const nOS = regs.filter(r=>r.tipo==='os').length, nRec = regs.filter(r=>r.tipo==='recibo').length;
+  const arqs = souAdmin() ? arquivosDe(m, regs) : [];
   main.innerHTML = `
     <section class="hero">${m.foto?`<img ${imgAttr(m.foto)} alt="${esc(m.nome)}">`:''}
       ${podeLancar()?`<button class="icon-btn edit" id="bEditM" aria-label="Editar equipamento">✎</button>`:''}
@@ -529,14 +562,23 @@ async function renderMaquina(m){
       </dl>
       <h3 class="sec">${isFab(m)?'Manutenções programadas':'Documentos e vencimentos'}</h3>
       <div class="docs">${docs.length?docs.map(({d,s})=>`<div class="doc ${s.st}"><div><b>${esc(d.nome)}</b><small>${esc(s.det)}</small>${d.anexo?`<button type="button" class="chip mt8" data-anexo="${esc(d.id)}">📎 ${esc(d.anexoNome||'Ver anexo')}</button>`:''}</div>${pill(s)}</div>`).join(''):`<div class="empty">Nenhum item. Toque em ✎ para adicionar.</div>`}</div>
+      ${souAdmin()?`<h3 class="sec">📁 Arquivos e comprovantes <button class="lnk" id="bArqAdd">＋ adicionar</button></h3>
+      <div class="list" id="arqs">${arqs.length?arqs.map((a,i)=>`<button class="item" data-arq="${i}"><div class="th th-os">${/pdf/.test(a.tipo||'')?'📄':'🖼️'}</div>
+        <div class="meta"><b>${esc(a.titulo)}</b><span>${esc(a.cat)}${a.data?' · '+dataBR(a.data):''}${a.revisaoId&&a.src==='arq'?' · vinculado':''}</span></div></button>`).join(''):`<div class="empty">Nenhum arquivo. Toque em <b>＋ adicionar</b> para guardar comprovantes, notas e recibos.</div>`}</div>`:''}
       <h3 class="sec">Histórico ${nOS?`· ${nOS} OS`:''}${nRec?` · ${nRec} recibo${nRec>1?'s':''}`:''}</h3>
       <div class="list" id="hist">${regs.length?regs.map(r=>itemRev(m,r)).join(''):`<div class="empty">Nenhum registro ainda.<br>Toque em <b>Nova Ordem de Serviço</b> para começar.</div>`}</div>
       ${m.credito?`<p class="credit-line">Foto: ${esc(m.credito.autor)} — ${esc(m.credito.licenca)}${m.credito.obs?' · '+esc(m.credito.obs):''}</p>`:''}
     </div>`;
   main.querySelectorAll('[data-anexo]').forEach(b=>b.onclick=()=>{ const d=(m.docs||[]).find(x=>x.id===b.dataset.anexo); if(d) abrirAnexo(m,d); });
+  if(souAdmin()){
+    $('#bArqAdd').onclick=()=>formArquivo(m, regs);
+    main.querySelectorAll('[data-arq]').forEach(b=>b.onclick=()=>{ const a=arqs[+b.dataset.arq]; if(!a) return;
+      abrirArquivo(a.ref, a.nome, a.tipo, a.titulo+' — '+m.nome, `${a.cat}-${m.nome}-${a.data||''}`,
+        a.src==='arq' ? async()=>{ const atual=await getOne('maquinas',m.id)||m; await saveRecord('maquinas',{...atual, arquivos:(atual.arquivos||[]).filter(x=>x.id!==a.id)}); fechar(); toast('Arquivo removido'); await loadMaquinas(); selecionar(m.id); } : null); });
+  }
   $('#bOS').onclick=()=>formOS(m);
   if(podeLancar()){ $('#bNova').onclick=()=>formRevisao(m); $('#bRecibo').onclick=()=>formRecibo(m); $('#bEditM').onclick=()=>formMaquina(m); $('#bEdD').onclick=()=>formMaquina(m); }
-  main.querySelectorAll('.item').forEach(b=>b.onclick=async()=>{ const r=await getOne('revisoes',b.dataset.id); if(r && r.tipo==='os') detalheOS(m,r); else if(r && r.tipo==='recibo') detalheRecibo(m,r); else if(r && r.tipo==='saida') detalheMov(r); else detalhe(m,r); });
+  main.querySelectorAll('#hist .item').forEach(b=>b.onclick=async()=>{ const r=await getOne('revisoes',b.dataset.id); if(r && r.tipo==='os') detalheOS(m,r); else if(r && r.tipo==='recibo') detalheRecibo(m,r); else if(r && r.tipo==='saida') detalheMov(r); else detalhe(m,r); });
 }
 function itemRev(m,r){
   if(r.tipo==='saida') return `<button class="item" data-id="${esc(r.id)}"><div class="th th-os">📦</div>
@@ -1689,7 +1731,7 @@ async function exportar(){
   const enc=async b=>{ const r=await resolveBlob(b); return (r && typeof r!=='string') ? await blobToDataURL(r) : r; };
   const encR=async r=>{ const o={...r, fotosMaquina:await Promise.all((r.fotosMaquina||[]).map(enc))}; for(const k of BLOB_FIELDS) o[k]=await enc(r[k]); return o; };
   const data={app:'controle-frota', versao:2, exportadoEm:new Date().toISOString(), osSeq:(await getOne('meta','osSeq'))?.v||0,
-    maquinas: await Promise.all(maqs.map(async m=>({...m, foto:await enc(m.foto), docs:await Promise.all((m.docs||[]).map(async d=>d.anexo?{...d, anexo:await enc(d.anexo)}:d))}))),
+    maquinas: await Promise.all(maqs.map(async m=>({...m, foto:await enc(m.foto), docs:await Promise.all((m.docs||[]).map(async d=>d.anexo?{...d, anexo:await enc(d.anexo)}:d)), arquivos:await Promise.all((m.arquivos||[]).map(async a=>({...a, ref:await enc(a.ref)})))}))),
     revisoes: await Promise.all(revs.map(encR))};
   const name=`bm-sistemas-frota-${hoje()}.json`;
   const blob=new Blob([JSON.stringify(data)],{type:'application/json'});
@@ -1709,7 +1751,7 @@ async function importar(file){
   if(!confirm(`Importar ${data.maquinas?.length||0} equipamentos e ${data.revisoes?.length||0} registros (OS/revisões/recibos)?\nRegistros com o mesmo ID serão substituídos; os demais são mantidos.`)) return;
   toast('Importando…',8000);
   const dec=async v=> (typeof v==='string' && v.startsWith('data:')) ? await dataURLToBlob(v) : v;
-  for(const m of data.maquinas||[]) await saveRecord('maquinas',{...m, foto:await dec(m.foto), docs:await Promise.all((m.docs||[]).map(async d=>d.anexo?{...d, anexo:await dec(d.anexo)}:d))});
+  for(const m of data.maquinas||[]) await saveRecord('maquinas',{...m, foto:await dec(m.foto), docs:await Promise.all((m.docs||[]).map(async d=>d.anexo?{...d, anexo:await dec(d.anexo)}:d)), arquivos:await Promise.all((m.arquivos||[]).map(async a=>({...a, ref:await dec(a.ref)})))});
   let maxOS=(await getOne('meta','osSeq'))?.v||0;
   for(const r of data.revisoes||[]){ const o={...r, fotosMaquina:await Promise.all((r.fotosMaquina||[]).map(dec))}; for(const k of BLOB_FIELDS) o[k]=await dec(r[k]); await saveRecord('revisoes',o); if(o.tipo==='os') maxOS=Math.max(maxOS,o.numero||0); }
   await put('meta',{k:'osSeq',v:Math.max(maxOS,data.osSeq||0)});
