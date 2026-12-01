@@ -54,6 +54,10 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 - **Assistente:** lança e corrige equipamentos, documentos, revisões, OS, recibos, compras e saídas. Não vê custos, não finaliza OS, não altera OS finalizada e não exclui nada.
 - Regras no banco em `supabase/papel-assistente.sql` (já aplicado). Em **Gerenciar acessos** dá para liberar como Membro ou Assistente.
 
+## v3.5.1 — Nome da prancha conforme o documento
+
+O equipamento padrão passa a se chamar **Prancha Pastre** (marca que consta no documento), inclusive no crédito da foto.
+
 ## v3.4.0 — Assistente vê os valores das OS
 - O assistente vê o total de cada OS, a mão de obra e o preço de cada peça, sem PIN (função `frota_financeiro_equipe()`).
 - Notas fiscais e comprovantes continuam só do administrador. O assistente não grava valores: só o administrador lança ou altera custos.

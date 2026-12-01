@@ -1,6 +1,6 @@
 'use strict';
 /* BM Sistemas — Controle de Frota — PWA offline. Dados ficam no aparelho (IndexedDB). */
-const APP_VERSION = '3.5.0';
+const APP_VERSION = '3.5.1';
 const MAX_PX = 1280, JPEG_Q = 0.8;
 
 /* Categorias: definem campos (série x chassi/placa), itens de vencimento e checklist da OS */
@@ -60,9 +60,9 @@ const DEFAULT_MACHINES = [
    descricao:'Pá carregadeira JCB 426EX. Controle por horímetro.', credito:null},
   {id:'axor-2644', nome:'Axor 2644', tipo:'Cavalo mecânico', categoria:'caminhao', medidor:'km', foto:'img/axor-2644-bm.jpg',
    descricao:'Caminhão trator (cavalo mecânico) Mercedes-Benz Axor 2644. Controle por hodômetro.', credito:null},
-  {id:'prancha-pastri', nome:'Prancha Pastri', tipo:'Semi-reboque prancha • Amarela • 2 eixos', categoria:'semireboque', medidor:'km', foto:'img/semi-reboque-prancha.jpg',
-   descricao:'Semi-reboque prancha Pastri para transporte de máquinas, amarela, 2 eixos. Controle por hodômetro (opcional).',
-   credito:wm('Overbilt','CC BY-SA 4.0','25_Ton_Lowboy.jpg','Foto aproximada: prancha rebaixada amarela de 2 eixos de outro fabricante (não é Pastri).',true)},
+  {id:'prancha-pastri', nome:'Prancha Pastre', tipo:'SR/PASTRE SRCT P2E • Semirreboque prancha • 2 eixos', categoria:'semireboque', medidor:'km', foto:'img/semi-reboque-prancha.jpg',
+   descricao:'Semirreboque prancha Pastre para transporte de máquinas, amarela, 2 eixos. Controle por hodômetro (opcional).',
+   credito:wm('Overbilt','CC BY-SA 4.0','25_Ton_Lowboy.jpg','Foto aproximada: prancha rebaixada amarela de 2 eixos de outro fabricante (não é Pastre).',true)},
   {id:'empilhadeira-longking', nome:'Empilhadeira Longking', tipo:'Empilhadeira 2,5 t • Laranja', categoria:'empilhadeira', medidor:'h', foto:'img/empilhadeira-longking.jpg',
    descricao:'Empilhadeira Longking (Lonking) de 2,5 toneladas, laranja. Controle por horímetro.',
    credito:wm('PATCHANAT2701','CC BY-SA 4.0','Forklift_1.jpg','Foto aproximada: empilhadeira laranja de 2,5 t de outra marca (não é Longking).',true)},
