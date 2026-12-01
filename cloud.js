@@ -590,6 +590,7 @@ window.Cloud = (() => {
     }
   }
   function isAdmin() { return !!(profile && profile.role === 'admin' && profile.ativo); }
+  function papel() { return profile && profile.ativo ? profile.role : null; }
   function valoresLiberados() { return isAdmin() && !!unlockToken && Date.now() < unlockExp; }
 
   function lockValores() {
@@ -743,6 +744,7 @@ window.Cloud = (() => {
     unlockValores,
     lockValores,
     loadFinance,
+    papel,
     comValores,
     adminAcesso,
   };

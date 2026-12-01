@@ -48,3 +48,8 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 - A busca aceita leitor de código de barras/QR: ler o código e apertar Enter abre o item.
 - Só o administrador lança compras e saídas (regra do banco em `supabase/permissoes-v2.4.sql`).
 - QR code gerado por `lib/qrcode.js` (Kazuhiko Arase, licença MIT).
+
+## Papel Assistente (v2.6)
+
+- **Assistente:** lança e corrige equipamentos, documentos, revisões, OS, recibos, compras e saídas. Não vê custos, não finaliza OS, não altera OS finalizada e não exclui nada.
+- Regras no banco em `supabase/papel-assistente.sql` (já aplicado). Em **Gerenciar acessos** dá para liberar como Membro ou Assistente.

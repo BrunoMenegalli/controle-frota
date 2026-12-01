@@ -1,6 +1,6 @@
 'use strict';
 /* BM Sistemas — Controle de Frota — PWA offline. Dados ficam no aparelho (IndexedDB). */
-const APP_VERSION = '2.5.1';
+const APP_VERSION = '2.6.0';
 const MAX_PX = 1280, JPEG_Q = 0.8;
 
 /* Categorias: definem campos (série x chassi/placa), itens de vencimento e checklist da OS */
@@ -29,6 +29,8 @@ const CATS = {
 const isFab = (m)=> (CATS[m.categoria]||{}).grupo==='fabrica';
 /* Permissões: sem nuvem (uso local) = administrador. Com nuvem, só o admin altera; membros só criam OS. */
 const souAdmin = ()=> !(window.Cloud && Cloud.isEnabled && Cloud.isEnabled()) || !!(Cloud.isAdmin && Cloud.isAdmin());
+/* Assistente: lança e corrige tudo, mas não vê custos, não finaliza OS, não altera OS finalizada e não exclui. */
+const podeLancar = ()=> souAdmin() || !!(window.Cloud && Cloud.papel && Cloud.papel()==='assistente');
 const statusOS = (r)=> r.aprovadoEm ? 'Finalizada' : 'Aguardando aprovação';
 const isVeic = (m)=> (CATS[m.categoria]||{}).grupo==='veiculo';
 /* Proprietários (custo e resultado separados por dono) e situação do equipamento.
@@ -341,7 +343,7 @@ function renderTabs(){
     + `<button class="tab nav" data-id="__fab" aria-selected="${atual==='__fab'}">🏭 Fábrica</button>`
     + `<button class="tab nav" data-id="__almox" aria-selected="${atual==='__almox'}">📦 Almoxarifado</button>`
     + maquinas.filter(m=>!isAlmox(m) && situacaoDe(m)!=='vendido' && (!isFab(m) || m.id===atual)).map(m=>`<button class="tab" role="tab" data-id="${esc(m.id)}" aria-selected="${m.id===atual}">${m.foto?`<img ${imgAttr(m.foto)} alt="">`:''}${esc(m.nome)}${badgeHTML(m.id)}</button>`).join('')
-    + (souAdmin()?`<button class="tab add" id="tabAdd">＋ Novo</button>`:'');
+    + (podeLancar()?`<button class="tab add" id="tabAdd">＋ Novo</button>`:'');
   el.querySelectorAll('.tab[data-id]').forEach(b=>b.onclick=()=>selecionar(b.dataset.id));
   if($('#tabAdd')) $('#tabAdd').onclick=()=>formMaquina();
   const sel=el.querySelector('[aria-selected=true]'); if(sel) sel.scrollIntoView({inline:'center',block:'nearest'});
@@ -389,7 +391,7 @@ function renderHome(){
       <button class="sum ${nv?'venc':np?'prox':'ok'}" id="hAl">${alertas.length?`⚠️ ${nv} vencido${nv!==1?'s':''} · ${np} em breve`:'✔ Tudo em dia'}</button></div>
     ${chipsDono()}
     <div class="grid">${ativos.map(cardHTML).join('')}
-      ${souAdmin()?`<button class="card add" id="hAdd"><b>＋</b><span>Novo equipamento</span></button>`:''}</div>
+      ${podeLancar()?`<button class="card add" id="hAdd"><b>＋</b><span>Novo equipamento</span></button>`:''}</div>
     ${vendidos.length?`<h3 class="sec">Vendidos (${vendidos.length})</h3><div class="grid">${vendidos.map(cardHTML).join('')}</div>`:''}
   </div>`;
   main.querySelectorAll('.card[data-id]').forEach(b=>b.onclick=()=>selecionar(b.dataset.id));
@@ -407,7 +409,7 @@ function renderFabrica(){
     <div class="home-head"><div><h2>🏭 Fábrica</h2><small>${fab.length} equipamento${fab.length!==1?'s':''} · manutenção</small></div>
       <button class="sum ${nv?'venc':np?'prox':'ok'}" id="fAl">${al.length?`⚠️ ${nv} vencido${nv!==1?'s':''} · ${np} em breve`:'✔ Tudo em dia'}</button></div>
     ${Object.keys(grupos).sort().map(g=>`<h3 class="sec">${esc(g)} (${grupos[g].length})</h3><div class="grid">${grupos[g].map(cardHTML).join('')}</div>`).join('') || '<div class="empty">Nenhum equipamento da fábrica cadastrado.</div>'}
-    ${souAdmin()?`<div class="grid mt8"><button class="card add" id="fAdd"><b>＋</b><span>Novo equipamento da fábrica</span></button></div>`:''}
+    ${podeLancar()?`<div class="grid mt8"><button class="card add" id="fAdd"><b>＋</b><span>Novo equipamento da fábrica</span></button></div>`:''}
   </div>`;
   main.querySelectorAll('.card[data-id]').forEach(b=>b.onclick=()=>selecionar(b.dataset.id));
   if($('#fAdd')) $('#fAdd').onclick=()=>formMaquina(null,{categoria:'fabrica', medidor:'h'});
@@ -483,7 +485,7 @@ async function renderMaquina(m){
   const nOS = regs.filter(r=>r.tipo==='os').length, nRec = regs.filter(r=>r.tipo==='recibo').length;
   main.innerHTML = `
     <section class="hero">${m.foto?`<img ${imgAttr(m.foto)} alt="${esc(m.nome)}">`:''}
-      ${souAdmin()?`<button class="icon-btn edit" id="bEditM" aria-label="Editar equipamento">✎</button>`:''}
+      ${podeLancar()?`<button class="icon-btn edit" id="bEditM" aria-label="Editar equipamento">✎</button>`:''}
       ${m.credito&&m.credito.aprox?`<span class="aprox">📷 foto aproximada</span>`:''}
       <div class="ov"><span class="badge">${esc(m.tipo||CATS[m.categoria]?.nome||'Máquina')}</span><h1>${esc(m.nome)}</h1></div></section>
     <div class="wrap">
@@ -494,9 +496,9 @@ async function renderMaquina(m){
         <div class="stat"><small>${medidorNome(m)} atual</small><b>${leit!=null?num(leit)+' '+unidade(m):'—'}</b></div>
       </div>
       <button class="btn pri" id="bOS">📋 Nova Ordem de Serviço</button>
-      ${souAdmin()?`<button class="btn dark mt8" id="bRecibo">🧾 Novo recibo de pagamento</button>
+      ${podeLancar()?`<button class="btn dark mt8" id="bRecibo">🧾 Novo recibo de pagamento</button>
       <button class="btn ghost mt8" id="bNova">＋ Registro rápido de revisão</button>`:`<p class="note">Você pode abrir Ordens de Serviço. Depois de lançada, a OS só pode ser alterada e finalizada pelo administrador.</p>`}
-      <h3 class="sec">Dados do equipamento ${souAdmin()?`<button class="lnk" id="bEdD">✎ editar</button>`:''}</h3>
+      <h3 class="sec">Dados do equipamento ${podeLancar()?`<button class="lnk" id="bEdD">✎ editar</button>`:''}</h3>
       <dl class="kv">
         <div><dt>Proprietário</dt><dd>${esc(donoDe(m)||'—')}</dd></div>
         <div><dt>Situação</dt><dd>${esc(SITUACOES[situacaoDe(m)])}</dd></div>
@@ -512,7 +514,7 @@ async function renderMaquina(m){
       ${m.credito?`<p class="credit-line">Foto: ${esc(m.credito.autor)} — ${esc(m.credito.licenca)}${m.credito.obs?' · '+esc(m.credito.obs):''}</p>`:''}
     </div>`;
   $('#bOS').onclick=()=>formOS(m);
-  if(souAdmin()){ $('#bNova').onclick=()=>formRevisao(m); $('#bRecibo').onclick=()=>formRecibo(m); $('#bEditM').onclick=()=>formMaquina(m); $('#bEdD').onclick=()=>formMaquina(m); }
+  if(podeLancar()){ $('#bNova').onclick=()=>formRevisao(m); $('#bRecibo').onclick=()=>formRecibo(m); $('#bEditM').onclick=()=>formMaquina(m); $('#bEdD').onclick=()=>formMaquina(m); }
   main.querySelectorAll('.item').forEach(b=>b.onclick=async()=>{ const r=await getOne('revisoes',b.dataset.id); if(r && r.tipo==='os') detalheOS(m,r); else if(r && r.tipo==='recibo') detalheRecibo(m,r); else if(r && r.tipo==='saida') detalheMov(r); else detalhe(m,r); });
 }
 function itemRev(m,r){
@@ -563,6 +565,7 @@ function photoPicker(container, {multi, initial=[], label}){
 
 /* ---------- formulário revisão ---------- */
 function formRevisao(m, r){
+  if(!podeLancar()) return;
   const ed = !!r; r = r || {};
   const body = abrir(ed?'Editar revisão':'Nova revisão — '+m.nome, `
     <form id="fRev" autocomplete="off">
@@ -619,8 +622,9 @@ function detalhe(m,r){
       <div class="btn-row"><button class="btn ghost" id="bEdit">✎ Editar</button><button class="btn danger" id="bDel">🗑️ Excluir</button></div>
     </div>`);
   body.querySelectorAll('.gallery img').forEach(i=>i.onclick=()=>verFoto(i.src));
-  if(!souAdmin()) body.querySelector('#bEdit')?.closest('.btn-row')?.remove();
+  if(!podeLancar()) body.querySelector('#bEdit')?.closest('.btn-row')?.remove();
   else $('#bEdit',body).onclick=()=>formRevisao(m,r);
+  if(!souAdmin()) body.querySelector('#bDel')?.remove();
   if(souAdmin()) $('#bDel',body).onclick=async()=>{ if(!confirm('Excluir esta revisão? Isso não pode ser desfeito.')) return; await deleteRecord('revisoes',r.id); fechar(); toast('Revisão excluída'); refresh(); };
   $('#bShare',body).onclick=()=>compartilhar(m,r);
 }
@@ -673,7 +677,8 @@ function sigPad(wrap, initial){
 async function proximoNumeroOS(reserve){ const lv=(await getOne('meta','osSeq'))?.v||0; return (reserve && window.Cloud && Cloud.isEnabled()) ? await Cloud.nextOsNumero(lv) : lv+1; }
 
 async function formOS(m, r){
-  if(r && !souAdmin()){ toast('Só o administrador altera uma OS já lançada'); return; }
+  if(r && !podeLancar()){ toast('Só o administrador altera uma OS já lançada'); return; }
+  if(r && r.aprovadoEm && !souAdmin()){ toast('OS finalizada: só o administrador altera'); return; }
   const ed=!!r; r=r||{};
   const tpl = CHECKLISTS[m.categoria] || CHECKLISTS.outro;
   let check = r.checklist ? r.checklist.map(c=>({...c})) : tpl.map(item=>({item, st:'', obs:''}));
@@ -825,10 +830,11 @@ function detalheOS(m,r){
   body.querySelectorAll('.gallery img').forEach(i=>i.onclick=()=>verFoto(i.src));
   $('#bPDF',body).onclick=()=>pdfOS(m,r);
   if($('#bAprovar',body)) $('#bAprovar',body).onclick=()=>formAprovarOS(m,r);
-  if(!souAdmin()){ body.querySelector('#bRecOS')?.remove(); body.querySelector('#bEdit')?.closest('.btn-row')?.remove(); }
-  if(souAdmin()) $('#bRecOS',body).onclick=()=>formRecibo(m, null, {osRef:r.numero, recebedor:r.mecanico||'', referente:`Serviço da OS ${pad4(r.numero)} — ${m.nome}`+(r.servicoExecutado?`: ${r.servicoExecutado}`:''), valor: valoresLiberados()?Number(r.custo)||null:null});
+  if(!podeLancar()){ body.querySelector('#bRecOS')?.remove(); body.querySelector('#bEdit')?.closest('.btn-row')?.remove(); }
+  else if(!souAdmin()){ body.querySelector('#bDel')?.remove(); if(r.aprovadoEm) body.querySelector('#bEdit')?.remove(); }
+  if(podeLancar()) $('#bRecOS',body).onclick=()=>formRecibo(m, null, {osRef:r.numero, recebedor:r.mecanico||'', referente:`Serviço da OS ${pad4(r.numero)} — ${m.nome}`+(r.servicoExecutado?`: ${r.servicoExecutado}`:''), valor: valoresLiberados()?Number(r.custo)||null:null});
   $('#bShare',body).onclick=async()=>compartilharTexto(resumoOS(m,r), 'OS '+pad4(r.numero), (await Promise.all([r.fotoMedidor,...(r.fotosMaquina||[])].filter(Boolean).map(resolveBlob))).filter(b=>b && typeof b!=='string').map((b,i)=>new File([b],`OS-${pad4(r.numero)}-${i+1}.jpg`,{type:'image/jpeg'})));
-  if(souAdmin()) $('#bEdit',body).onclick=()=>{ if(r.aprovadoEm && !confirm('Esta OS já foi finalizada. Alterar mesmo assim?')) return; formOS(m,r); };
+  if(podeLancar() && $('#bEdit',body)) $('#bEdit',body).onclick=()=>{ if(r.aprovadoEm && !confirm('Esta OS já foi finalizada. Alterar mesmo assim?')) return; formOS(m,r); };
   if(souAdmin()) $('#bDel',body).onclick=async()=>{ if(!confirm(`Excluir a OS ${pad4(r.numero)}? Isso não pode ser desfeito.`)) return; await deleteRecord('revisoes',r.id); fechar(); toast('OS excluída'); refresh(); };
 }
 async function formAprovarOS(m, rv){
@@ -1058,6 +1064,7 @@ function extenso(v){
 async function ultimoRecibo(){ const all=(await getAll('revisoes')).filter(x=>x.tipo==='recibo'); return all.sort((a,b)=>(b.criadoEm||0)-(a.criadoEm||0))[0]||{}; }
 async function proximoNumeroRecibo(){ const all=await getAll('revisoes'); return all.filter(x=>x.tipo==='recibo').reduce((mx,x)=>Math.max(mx,Number(x.numero)||0),0)+1; }
 async function formRecibo(m, r, pre){
+  if(!podeLancar()) return;
   const ed=!!r; r=r||{...(pre||{})};
   const numPrev = ed ? r.numero : await proximoNumeroRecibo();
   const ult = ed ? {} : await ultimoRecibo();
@@ -1136,8 +1143,9 @@ function detalheRecibo(m,r){
   body.querySelectorAll('.gallery img').forEach(i=>i.onclick=()=>verFoto(i.src));
   $('#bPDF',body).onclick=()=>pdfRecibo(m,r);
   $('#bShare',body).onclick=()=>compartilharTexto(resumoRecibo(m,r), 'Recibo '+pad4(r.numero));
-  if(!souAdmin()) body.querySelector('#bEdit')?.closest('.btn-row')?.remove();
-  if(souAdmin()) $('#bEdit',body).onclick=()=>formRecibo(m,r);
+  if(!podeLancar()) body.querySelector('#bEdit')?.closest('.btn-row')?.remove();
+  else if(!souAdmin()) body.querySelector('#bDel')?.remove();
+  if(podeLancar()) $('#bEdit',body).onclick=()=>formRecibo(m,r);
   if(souAdmin()) $('#bDel',body).onclick=async()=>{ if(!confirm(`Excluir o recibo ${pad4(r.numero)}? Isso não pode ser desfeito.`)) return; await deleteRecord('revisoes',r.id); fechar(); toast('Recibo excluído'); refresh(); };
 }
 function resumoRecibo(m,r){
@@ -1254,7 +1262,7 @@ function formMaquina(m, preset){
       <h3 class="sec">Foto</h3>
       <div class="photo-pick" id="pFoto"></div><br>
       <button class="btn pri" type="submit">💾 Salvar equipamento</button>
-      ${ed?`<br><button type="button" class="btn danger" id="bDelM">🗑️ Remover equipamento</button>`:''}
+      ${ed&&souAdmin()?`<br><button type="button" class="btn danger" id="bDelM">🗑️ Remover equipamento</button>`:''}
     </form>`);
   const f=$('#fMaq',body);
   const tog=()=>{ const v=isVeic({categoria:f.categoria.value}); body.querySelectorAll('.only-veic').forEach(e=>e.hidden=!v); body.querySelectorAll('.only-maq').forEach(e=>e.hidden=v); };
@@ -1289,7 +1297,7 @@ function formMaquina(m, preset){
     if(foto!==m.foto) obj.credito=null;
     await saveRecord('maquinas',obj); fechar(); toast('Equipamento salvo ✔'); await loadMaquinas(); await calcAlertas(); selecionar(obj.id);
   };
-  if(ed) $('#bDelM',body).onclick=async()=>{
+  if(ed && souAdmin()) $('#bDelM',body).onclick=async()=>{
     const n=(await revsOf(m.id)).length;
     if(!confirm(`Remover "${m.nome}"${n?` e seus ${n} registros (OS/revisões)`:''}? Isso não pode ser desfeito.`)) return;
     for(const r of await revsOf(m.id)) await deleteRecord('revisoes',r.id);
@@ -1360,8 +1368,8 @@ function menu(){
     ${cloudHtml}
     <button class="btn ghost" id="mHome">🏠 Todos os equipamentos</button>
     <button class="btn ghost" id="mAl">⚠️ Alertas de vencimento</button>
-    ${souAdmin()?`<button class="btn ghost" id="mAdd">＋ Adicionar equipamento</button>
-    <button class="btn ghost" id="mExp">⬇️ Exportar backup (arquivo)</button>
+    ${podeLancar()?`<button class="btn ghost" id="mAdd">＋ Adicionar equipamento</button>`:''}
+    ${souAdmin()?`<button class="btn ghost" id="mExp">⬇️ Exportar backup (arquivo)</button>
     <button class="btn ghost" id="mImp">⬆️ Importar backup</button>`:''}
     <button class="btn ghost" id="mInst">📱 Instalar na tela inicial</button>
     <button class="btn ghost" id="mCred">ℹ️ Sobre e créditos das fotos</button>
@@ -1370,7 +1378,8 @@ function menu(){
   </div>`);
   $('#mHome',body).onclick=()=>{ fechar(); selecionar('__home'); };
   $('#mAl',body).onclick=()=>{ fechar(); selecionar('__alertas'); };
-  if(souAdmin()){ $('#mAdd',body).onclick=()=>formMaquina();
+  if(podeLancar()) $('#mAdd',body).onclick=()=>formMaquina();
+  if(souAdmin()){
   $('#mExp',body).onclick=()=>{ fechar(); exportar(); };
   $('#mImp',body).onclick=()=>$('#impFile',body).click(); }
   $('#impFile',body).onchange=e=>{ const f=e.target.files[0]; if(f) importar(f); };
@@ -1483,7 +1492,7 @@ async function formAcessos(){
       const lastAdmin=m.role==='admin'&&ativo&&nAdmins<=1;
       return `<div class="dev-card ${ativo?'':'bloqueado'}">
         <div class="dev-top"><b>${esc(m.nome||m.email)}</b><span class="pill ${ativo?'ok':'venc'}">${ativo?'Ativo':'Bloqueado'}</span></div>
-        <small>${esc(m.email)} · ${m.role==='admin'?'Administrador':'Membro'}</small>
+        <small>${esc(m.email)} · ${({admin:'Administrador',assistente:'Assistente',membro:'Membro'})[m.role]||m.role}</small>
         <small>Último acesso: ${esc(ultimo)}</small>
         ${lastAdmin?'<small>Não é possível bloquear o último administrador.</small>':
           `<div class="btn-row mt8">${ativo
@@ -1495,6 +1504,7 @@ async function formAcessos(){
     <form id="fLib">
       <label class="f"><span>Nome</span><input class="in" name="nome" required placeholder="Nome da pessoa"></label>
       <label class="f"><span>E-mail</span><input class="in" type="email" name="email" required placeholder="email@exemplo.com"></label>
+      <label class="f"><span>Papel</span><select class="in" name="role"><option value="membro">Membro — só abre OS</option><option value="assistente">Assistente — lança e corrige, sem custos, não finaliza nem exclui</option></select></label>
       <button class="btn pri" type="submit">✉️ Liberar acesso (envia e-mail para criar senha)</button>
     </form>`;
   body.querySelectorAll('[data-acao]').forEach(b=>b.onclick=async()=>{
@@ -1506,7 +1516,7 @@ async function formAcessos(){
   $('#fLib',body).onsubmit=async e=>{
     e.preventDefault(); const f=e.target; const btn=f.querySelector('button[type=submit]'); btn.disabled=true; btn.textContent='Enviando…';
     try{
-      const r=await Cloud.adminAcesso('liberar',{nome:f.nome.value, email:f.email.value});
+      const r=await Cloud.adminAcesso('liberar',{nome:f.nome.value, email:f.email.value, role:f.role.value});
       toast(r.convite?'Convite enviado por e-mail ✔':'Acesso liberado ✔');
       formAcessos();
     }catch(err){ btn.disabled=false; btn.textContent='✉️ Liberar acesso (envia e-mail para criar senha)'; toast(err.message||String(err)); }

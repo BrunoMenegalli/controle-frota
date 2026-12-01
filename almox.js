@@ -36,7 +36,7 @@ const fmtQ = (q)=> (Number(q)||0).toLocaleString('pt-BR',{maximumFractionDigits:
 async function renderAlmox(){
   const main=$('#main');
   const movs=(await movimentosAlmox()).map(recVis);
-  const sd=saldos(movs), itens=itensAlmox(), adm=souAdmin();
+  const sd=saldos(movs), itens=itensAlmox(), adm=podeLancar();
   const baixo=itens.filter(i=>i.minimo!=null && i.minimo!=='' && (sd[i.id]||0) < Number(i.minimo));
   const q=almoxBusca.trim().toLowerCase();
   const vis=itens.filter(i=>!q || [i.codigo,i.nome,i.local,i.codigoFabricante,i.aplicacao].some(x=>(x||'').toLowerCase().includes(q)));
@@ -72,7 +72,7 @@ function linhaItem(i,sd){
 
 /* ---------- item ---------- */
 function formItem(it, pre){
-  if(!souAdmin()) return;
+  if(!podeLancar()) return;
   const ed=!!it; it=it||{codigo:proximoCodigo(), unidade:'un', ...(pre||{})};
   const body=abrir(ed?`Editar ${it.codigo}`:'Novo item do almoxarifado', `
     <form id="fIt" autocomplete="off">
@@ -89,7 +89,7 @@ function formItem(it, pre){
       <label class="f"><span>Código do fabricante / EAN</span><input class="in" name="codigoFabricante" placeholder="opcional (lê com o leitor)" value="${esc(it.codigoFabricante||'')}"></label>
       <h3 class="sec">Foto</h3><div class="photo-pick" id="pIt"></div><br>
       <button class="btn pri" type="submit">💾 Salvar item</button>
-      ${ed?`<br><button type="button" class="btn danger" id="bDelIt">🗑️ Excluir item</button>`:''}
+      ${ed&&souAdmin()?`<br><button type="button" class="btn danger" id="bDelIt">🗑️ Excluir item</button>`:''}
     </form>`);
   const f=$('#fIt',body);
   const pf=photoPicker($('#pIt',body),{multi:false, initial:it.foto?[it.foto]:[], label:'Câmera'});
@@ -104,7 +104,7 @@ function formItem(it, pre){
     await saveRecord('maquinas',obj); await loadMaquinas(); fechar(); toast('Item salvo ✔');
     if(atual==='__almox') renderAlmox(); else selecionar('__almox');
   };
-  if(ed) $('#bDelIt',body).onclick=async()=>{
+  if(ed && souAdmin()) $('#bDelIt',body).onclick=async()=>{
     const usado=(await movimentosAlmox()).some(r=>(r.pecas||[]).some(l=>l.itemId===it.id));
     if(!confirm(usado?`${it.codigo} tem compras/saídas lançadas. Excluir o item mesmo assim? (as movimentações ficam, sem o item)`:`Excluir ${it.codigo}?`)) return;
     await deleteRecord('maquinas',it.id); await loadMaquinas(); fechar(); toast('Item excluído'); renderAlmox();
@@ -133,12 +133,12 @@ async function detalheItem(it){
       <span>${esc(r.tipo==='compra'?(r.fornecedor||'Compra')+(r.nf?' · NF '+r.nf:''):nomeEq(r.maquinaId)+(r.retiradoPor?' · '+r.retiradoPor:''))}</span></div></button>`; }).join('')||'<div class="empty">Sem movimentações.</div>'}</div>
     <div class="stack mt8">
       <button class="btn pri" id="iEtq">🏷️ Imprimir etiqueta</button>
-      ${souAdmin()?`<div class="btn-row"><button class="btn dark" id="iCompra">🛒 Compra</button><button class="btn dark" id="iSaida">📤 Saída</button></div>
+      ${podeLancar()?`<div class="btn-row"><button class="btn dark" id="iCompra">🛒 Compra</button><button class="btn dark" id="iSaida">📤 Saída</button></div>
       <button class="btn ghost" id="iEdit">✎ Editar item</button>`:''}
     </div>`);
   body.querySelectorAll('[data-mv]').forEach(x=>x.onclick=async()=>detalheMov(await getOne('revisoes',x.dataset.mv)));
   $('#iEtq',body).onclick=()=>formEtiquetas([{id:it.id, qtd:1}]);
-  if(souAdmin()){ $('#iCompra',body).onclick=()=>formCompra(null,[it]); $('#iSaida',body).onclick=()=>formSaida(null,[it]); $('#iEdit',body).onclick=()=>formItem(it); }
+  if(podeLancar()){ $('#iCompra',body).onclick=()=>formCompra(null,[it]); $('#iSaida',body).onclick=()=>formSaida(null,[it]); $('#iEdit',body).onclick=()=>formItem(it); }
 }
 
 /* ---------- linhas (compra / saída) ---------- */
@@ -176,7 +176,7 @@ async function resolverLinhas(linhas){
 
 /* ---------- compra ---------- */
 function formCompra(r, itensPre){
-  if(!souAdmin()) return;
+  if(!podeLancar()) return;
   const ed=!!r; r=r?{...recVis(r)}:{data:hoje()};
   const linhas=(r.pecas||(itensPre||[]).map(i=>({itemId:i.id, desc:i.nome, qtd:1, unit:null}))).map(l=>({...l}));
   if(!linhas.length) linhas.push({itemId:null, desc:'', qtd:1, unit:null});
@@ -195,7 +195,7 @@ function formCompra(r, itensPre){
       <label class="f"><span>Observações</span><textarea class="in" name="obs" rows="2">${esc(r.observacoes||'')}</textarea></label>
       ${ed?'':`<label class="chk"><input type="checkbox" id="cpEtq" checked> Imprimir etiquetas dos itens depois de salvar</label>`}
       <br><button class="btn pri" type="submit">💾 Salvar compra</button>
-      ${ed?`<br><button type="button" class="btn danger" id="cpDel">🗑️ Excluir compra</button>`:''}
+      ${ed&&souAdmin()?`<br><button type="button" class="btn danger" id="cpDel">🗑️ Excluir compra</button>`:''}
     </form>`);
   getAll('revisoes').then(all=>{ const fs=[...new Set(all.filter(x=>x.tipo==='compra').map(x=>x.fornecedor).filter(Boolean))]; $('#dlForn',body).innerHTML=fs.map(x=>`<option value="${esc(x)}">`).join(''); });
   const f=$('#fCp',body), cont=$('#cpL',body);
@@ -215,12 +215,12 @@ function formCompra(r, itensPre){
     fechar(); toast(`Compra salva ✔${novos.length?` · ${novos.length} item(ns) novo(s)`:''}`); await refresh();
     if(imprimir) formEtiquetas(obj.pecas.map(l=>({id:l.itemId, qtd:1})));
   };
-  if(ed) $('#cpDel',body).onclick=async()=>{ if(!confirm('Excluir esta compra? O estoque volta ao que era antes.')) return; await deleteRecord('revisoes',r.id); fechar(); toast('Compra excluída'); refresh(); };
+  if(ed && souAdmin()) $('#cpDel',body).onclick=async()=>{ if(!confirm('Excluir esta compra? O estoque volta ao que era antes.')) return; await deleteRecord('revisoes',r.id); fechar(); toast('Compra excluída'); refresh(); };
 }
 
 /* ---------- saída ---------- */
 async function formSaida(r, itensPre){
-  if(!souAdmin()) return;
+  if(!podeLancar()) return;
   const ed=!!r; r=r?{...r}:{data:hoje(), maquinaId:ALMOX_ID};
   const linhas=(r.pecas||(itensPre||[]).map(i=>({itemId:i.id, desc:i.nome, qtd:1}))).map(l=>({...l}));
   if(!linhas.length) linhas.push({itemId:null, desc:'', qtd:1});
@@ -239,7 +239,7 @@ async function formSaida(r, itensPre){
       <button type="button" class="btn ghost mt8" id="sdAdd">＋ Adicionar item</button>
       <label class="f mt8"><span>Observações</span><textarea class="in" name="obs" rows="2" placeholder="Ex.: troca na OS 0012">${esc(r.observacoes||'')}</textarea></label>
       <br><button class="btn pri" type="submit">💾 Salvar saída</button>
-      ${ed?`<br><button type="button" class="btn danger" id="sdDel">🗑️ Excluir saída</button>`:''}
+      ${ed&&souAdmin()?`<br><button type="button" class="btn danger" id="sdDel">🗑️ Excluir saída</button>`:''}
     </form>`);
   fillMecanicos($('#dlMecS',body));
   const f=$('#fSd',body), cont=$('#sdL',body);
@@ -261,7 +261,7 @@ async function formSaida(r, itensPre){
     try{ await saveRecord('revisoes',obj); }catch(err){ alert('Erro ao salvar: '+err); return; }
     fechar(); toast('Saída registrada ✔'); await refresh();
   };
-  if(ed) $('#sdDel',body).onclick=async()=>{ if(!confirm('Excluir esta saída? O estoque volta ao que era antes.')) return; await deleteRecord('revisoes',r.id); fechar(); toast('Saída excluída'); refresh(); };
+  if(ed && souAdmin()) $('#sdDel',body).onclick=async()=>{ if(!confirm('Excluir esta saída? O estoque volta ao que era antes.')) return; await deleteRecord('revisoes',r.id); fechar(); toast('Saída excluída'); refresh(); };
 }
 
 /* ---------- detalhe da movimentação ---------- */
@@ -280,10 +280,10 @@ function detalheMov(r){
     ${r.observacoes?`<div class="block"><small>Observações</small>${esc(r.observacoes)}</div>`:''}
     <div class="stack">
       ${compra?`<button class="btn pri" id="mvEtq">🏷️ Imprimir etiquetas destes itens</button>`:''}
-      ${souAdmin()?`<button class="btn ghost" id="mvEdit">✎ Editar</button>`:''}
+      ${podeLancar()?`<button class="btn ghost" id="mvEdit">✎ Editar</button>`:''}
     </div>`);
   if(compra) $('#mvEtq',body).onclick=()=>formEtiquetas((r.pecas||[]).filter(l=>l.itemId).map(l=>({id:l.itemId, qtd:1})));
-  if(souAdmin()) $('#mvEdit',body).onclick=async()=>{ const raw=await getOne('revisoes',r.id); compra?formCompra(raw):formSaida(raw); };
+  if(podeLancar()) $('#mvEdit',body).onclick=async()=>{ const raw=await getOne('revisoes',r.id); compra?formCompra(raw):formSaida(raw); };
 }
 
 /* ---------- etiquetas (Zebra ZD220 · 100 × 150 mm · 203 dpi) ---------- */

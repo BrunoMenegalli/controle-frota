@@ -49,7 +49,8 @@ Deno.serve(async (req) => {
   if (acao === "liberar") {
     if (!alvo || !alvo.includes("@")) return json({ ok: false, error: "email_invalido" });
     const nome = String(body.nome || "").trim() || alvo;
-    const role = body.role === "admin" ? "admin" : "membro";
+    // Pela tela só se libera membro ou assistente; administrador só direto no banco.
+    const role = body.role === "assistente" ? "assistente" : "membro";
     const { data: existing } = await admin.auth.admin.listUsers({ page: 1, perPage: 200 });
     const found = (existing?.users || []).find((u) => (u.email || "").toLowerCase() === alvo);
     let convite = false;
@@ -61,7 +62,9 @@ Deno.serve(async (req) => {
       if (invErr) return json({ ok: false, error: invErr.message });
       convite = true;
     }
-    const { error: upErr } = await admin.from("frota_membros").upsert({ email: alvo, nome, role, ativo: true });
+    const { data: atual } = await admin.from("frota_membros").select("role").ilike("email", alvo).maybeSingle();
+    const papel = atual?.role === "admin" ? "admin" : role; // nunca rebaixa um administrador por aqui
+    const { error: upErr } = await admin.from("frota_membros").upsert({ email: alvo, nome, role: papel, ativo: true });
     if (upErr) return json({ ok: false, error: upErr.message }, 500);
     return json({ ok: true, convite });
   }
