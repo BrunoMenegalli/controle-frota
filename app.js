@@ -13,7 +13,16 @@ const CATS = {
   caminhao:{nome:'Caminhão / cavalo mecânico', grupo:'veiculo'},
   semireboque:{nome:'Semi-reboque / prancha', grupo:'veiculo'},
   outro:{nome:'Outro equipamento', grupo:'maquina'},
+  /* Ala de manutenção da fábrica */
+  gerador:{nome:'Gerador', grupo:'fabrica'},
+  bomba:{nome:'Bomba de vácuo', grupo:'fabrica'},
+  compressor:{nome:'Compressor', grupo:'fabrica'},
+  maromba:{nome:'Maromba / extrusora', grupo:'fabrica'},
+  prensa:{nome:'Prensas / automação', grupo:'fabrica'},
+  transportador:{nome:'Correias / alimentadores / redutores', grupo:'fabrica'},
+  fabrica:{nome:'Outro equipamento da fábrica', grupo:'fabrica'},
 };
+const isFab = (m)=> (CATS[m.categoria]||{}).grupo==='fabrica';
 const isVeic = (m)=> (CATS[m.categoria]||{}).grupo==='veiculo';
 /* Proprietários (custo e resultado separados por dono) e situação do equipamento.
  * Nenhum nome fica no código: a lista vem só dos equipamentos cadastrados. */
@@ -77,6 +86,7 @@ function docsPadrao(cat){
   if(cat==='semireboque') n=['Licenciamento / CRLV','Seguro','IPVA','ANTT / RNTRC','AET (Autorização Especial de Trânsito)','Revisão preventiva (freios e rolamentos)'];
   else if(cat==='caminhao') n=['Licenciamento / CRLV','Seguro','IPVA','Tacógrafo (aferição)','ANTT / RNTRC','AET (Autorização Especial de Trânsito)','Troca de óleo','Revisão preventiva'];
   else if(veic) n=['Licenciamento / CRLV','Seguro','IPVA','Troca de óleo','Revisão preventiva'];
+  else if((CATS[cat]||{}).grupo==='fabrica') n= ['gerador','compressor','bomba'].includes(cat) ? ['Troca de óleo','Troca de filtros','Revisão preventiva'] : ['Troca de óleo / lubrificação','Revisão preventiva','NR-12 / proteções'];
   else n=['Revisão preventiva','Troca de óleo','NR-12 / inspeção de segurança'];
   return n.map(nome=>({id:uid(), nome, vence:'', prox:null, override:'', obs:''}));
 }
@@ -98,6 +108,8 @@ const CHECKLISTS = {
   semireboque:['Pneus (pressão, desgaste) e estepe','Freios (lonas, tambores, cuícas)','Sistema de ar (mangueiras e válvulas)','Suspensão (molas e balancins)','Rolamentos / cubos de roda','Rampas','Pino rei / quinta roda','Luzes, lanternas e chicote','Faixas refletivas e para-choque','Pontos de amarração, correntes e catracas','Assoalho / madeiramento','Pé de apoio (patola)','Documentos (CRLV)'],
 };
 CHECKLISTS.outro = [...CK_LINHA_AMARELA,...CK_SEG_MAQ];
+const CK_FAB = ['Nível e vazamentos de óleo','Filtros','Correias e polias','Rolamentos (ruído, vibração, temperatura)','Lubrificação / graxeiros','Motor elétrico e painel','Fixações e parafusos','Proteções e segurança (NR-12)','Limpeza do equipamento'];
+for(const k of Object.keys(CATS)) if(CATS[k].grupo==='fabrica') CHECKLISTS[k]=CK_FAB;
 
 /* ---------- IndexedDB ---------- */
 let dbp;
@@ -315,7 +327,8 @@ function renderTabs(){
   el.innerHTML = `<button class="tab nav" data-id="__home" aria-selected="${atual==='__home'}">🏠 Início</button>`
     + `<button class="tab nav" data-id="__alertas" aria-selected="${atual==='__alertas'}">⚠️ Alertas${alertas.length?`<span class="bdg ${alertas.some(x=>x.s.st==='venc')?'venc':'prox'}">${alertas.length}</span>`:''}</button>`
     + `<button class="tab nav" data-id="__docs" aria-selected="${atual==='__docs'}">📄 Documentos</button>`
-    + maquinas.filter(m=>situacaoDe(m)!=='vendido').map(m=>`<button class="tab" role="tab" data-id="${esc(m.id)}" aria-selected="${m.id===atual}">${m.foto?`<img ${imgAttr(m.foto)} alt="">`:''}${esc(m.nome)}${badgeHTML(m.id)}</button>`).join('')
+    + `<button class="tab nav" data-id="__fab" aria-selected="${atual==='__fab'}">🏭 Fábrica</button>`
+    + maquinas.filter(m=>situacaoDe(m)!=='vendido' && (!isFab(m) || m.id===atual)).map(m=>`<button class="tab" role="tab" data-id="${esc(m.id)}" aria-selected="${m.id===atual}">${m.foto?`<img ${imgAttr(m.foto)} alt="">`:''}${esc(m.nome)}${badgeHTML(m.id)}</button>`).join('')
     + `<button class="tab add" id="tabAdd">＋ Novo</button>`;
   el.querySelectorAll('.tab[data-id]').forEach(b=>b.onclick=()=>selecionar(b.dataset.id));
   $('#tabAdd').onclick=()=>formMaquina();
@@ -330,6 +343,7 @@ async function renderMain(){
   if(atual==='__home') return renderHome();
   if(atual==='__alertas') return renderAlertas();
   if(atual==='__docs') return renderDocumentos();
+  if(atual==='__fab') return renderFabrica();
   const m = maquinas.find(x=>x.id===atual);
   if(!m) return renderHome();
   return renderMaquina(m);
@@ -344,19 +358,21 @@ function chipsDono(){
 function ligarChips(root, rerender){
   root.querySelectorAll('.chip[data-dono]').forEach(b=>b.onclick=()=>{ filtroDono=b.dataset.dono; localStorage.setItem('frota.filtroDono',filtroDono); rerender(); });
 }
+const ICONE_CAT={gerador:'⚡', bomba:'🌀', compressor:'💨', maromba:'⚙️', prensa:'🧱', transportador:'🔄', fabrica:'🏭'};
+const iconeSemFoto=(m)=> ICONE_CAT[m.categoria] || (m.nome||'?').slice(0,2).toUpperCase();
 function cardHTML(m){
   const sit=situacaoDe(m), dono=donoDe(m);
   const sub=[m.placa, dono].filter(Boolean).join(' · ') || m.tipo || CATS[m.categoria]?.nome || '';
-  return `<button class="card ${sit}" data-id="${esc(m.id)}"><div class="cimg">${m.foto?`<img ${imgAttr(m.foto)} alt="" loading="lazy">`:`<span class="noimg">${esc((m.nome||'?').slice(0,2).toUpperCase())}</span>`}${sit==='vendido'?'<span class="bdg sit">Vendido</span>':badgeHTML(m.id,true)}${sit==='parado'?'<span class="bdg sit parado">Parado</span>':''}</div>
+  return `<button class="card ${sit}" data-id="${esc(m.id)}"><div class="cimg">${m.foto?`<img ${imgAttr(m.foto)} alt="" loading="lazy">`:`<span class="noimg">${esc(iconeSemFoto(m))}</span>`}${sit==='vendido'?'<span class="bdg sit">Vendido</span>':badgeHTML(m.id,true)}${sit==='parado'?'<span class="bdg sit parado">Parado</span>':''}</div>
       <div class="cb"><b>${esc(m.nome)}</b><small>${esc(sub)}</small></div></button>`;
 }
 function renderHome(){
   const main=$('#main');
   const nv=alertas.filter(x=>x.s.st==='venc').length, np=alertas.length-nv;
-  const vis=maquinas.filter(passaFiltro);
+  const vis=maquinas.filter(m=>!isFab(m) && passaFiltro(m));
   const ativos=vis.filter(m=>situacaoDe(m)!=='vendido'), vendidos=vis.filter(m=>situacaoDe(m)==='vendido');
   main.innerHTML=`<div class="wrap">
-    <div class="home-head"><div><h2>Equipamentos</h2><small>${ativos.length} em uso${vendidos.length?` · ${vendidos.length} vendido${vendidos.length>1?'s':''}`:''}</small></div>
+    <div class="home-head"><div><h2>Frota</h2><small>${ativos.length} em uso${vendidos.length?` · ${vendidos.length} vendido${vendidos.length>1?'s':''}`:''}</small></div>
       <button class="sum ${nv?'venc':np?'prox':'ok'}" id="hAl">${alertas.length?`⚠️ ${nv} vencido${nv!==1?'s':''} · ${np} em breve`:'✔ Tudo em dia'}</button></div>
     ${chipsDono()}
     <div class="grid">${ativos.map(cardHTML).join('')}
@@ -368,6 +384,22 @@ function renderHome(){
   $('#hAl').onclick=()=>selecionar('__alertas');
   ligarChips(main, renderHome);
 }
+/* Ala de manutenção da fábrica */
+function renderFabrica(){
+  const main=$('#main');
+  const fab=maquinas.filter(isFab);
+  const al=alertas.filter(x=>isFab(x.m)); const nv=al.filter(x=>x.s.st==='venc').length, np=al.length-nv;
+  const grupos={}; for(const m of fab){ const g=CATS[m.categoria]?.nome||'Outros'; (grupos[g]=grupos[g]||[]).push(m); }
+  main.innerHTML=`<div class="wrap">
+    <div class="home-head"><div><h2>🏭 Fábrica</h2><small>${fab.length} equipamento${fab.length!==1?'s':''} · manutenção</small></div>
+      <button class="sum ${nv?'venc':np?'prox':'ok'}" id="fAl">${al.length?`⚠️ ${nv} vencido${nv!==1?'s':''} · ${np} em breve`:'✔ Tudo em dia'}</button></div>
+    ${Object.keys(grupos).sort().map(g=>`<h3 class="sec">${esc(g)} (${grupos[g].length})</h3><div class="grid">${grupos[g].map(cardHTML).join('')}</div>`).join('') || '<div class="empty">Nenhum equipamento da fábrica cadastrado.</div>'}
+    <div class="grid mt8"><button class="card add" id="fAdd"><b>＋</b><span>Novo equipamento da fábrica</span></button></div>
+  </div>`;
+  main.querySelectorAll('.card[data-id]').forEach(b=>b.onclick=()=>selecionar(b.dataset.id));
+  $('#fAdd').onclick=()=>formMaquina(null,{categoria:'fabrica', medidor:'h'});
+  $('#fAl').onclick=()=>selecionar('__alertas');
+}
 /* Quadro de documentos por proprietário (substitui a planilha de cores) */
 const SIGLA = (nome)=>{ const n=nome.toLowerCase();
   if(n.includes('crlv')||n.includes('licenc')) return 'CRLV'; if(n.includes('ipva')) return 'IPVA'; if(n.includes('seguro')) return 'Seguro';
@@ -377,7 +409,7 @@ const SIGLA = (nome)=>{ const n=nome.toLowerCase();
 async function renderDocumentos(){
   const main=$('#main');
   const regs=await getAll('revisoes');
-  const vis=maquinas.filter(m=>passaFiltro(m) && situacaoDe(m)!=='vendido');
+  const vis=maquinas.filter(m=>!isFab(m) && passaFiltro(m) && situacaoDe(m)!=='vendido');
   const grupos={}; for(const m of vis){ const g=donoDe(m)||'Sem dono definido'; (grupos[g]=grupos[g]||[]).push(m); }
   const ordemG=[...DONOS, ...Object.keys(grupos).filter(g=>!DONOS.includes(g)&&g!=='Sem dono definido'), 'Sem dono definido'].filter(g=>grupos[g]);
   const linha=(m)=>{ const leit=leituraAtual(m, regs.filter(r=>r.maquinaId===m.id));
@@ -460,7 +492,7 @@ async function renderMaquina(m){
         ${veic?`<div><dt>Placa</dt><dd>${esc(m.placa||'—')}</dd></div><div><dt>Renavam</dt><dd>${esc(m.renavam||'—')}</dd></div><div><dt>Chassi</dt><dd>${esc(m.chassi||'—')}</dd></div>`
               :`<div><dt>Nº de série</dt><dd>${esc(m.serie||'—')}</dd></div>`}
       </dl>
-      <h3 class="sec">Documentos e vencimentos</h3>
+      <h3 class="sec">${isFab(m)?'Manutenções programadas':'Documentos e vencimentos'}</h3>
       <div class="docs">${docs.length?docs.map(({d,s})=>`<div class="doc ${s.st}"><div><b>${esc(d.nome)}</b><small>${esc(s.det)}</small></div>${pill(s)}</div>`).join(''):`<div class="empty">Nenhum item. Toque em ✎ para adicionar.</div>`}</div>
       <h3 class="sec">Histórico ${nOS?`· ${nOS} OS`:''}${nRec?` · ${nRec} recibo${nRec>1?'s':''}`:''}</h3>
       <div class="list" id="hist">${regs.length?regs.map(r=>itemRev(m,r)).join(''):`<div class="empty">Nenhum registro ainda.<br>Toque em <b>Nova Ordem de Serviço</b> para começar.</div>`}</div>
@@ -1145,13 +1177,13 @@ async function pdfRecibo(m,r){
 }
 
 /* ---------- equipamentos ---------- */
-function formMaquina(m){
-  const ed=!!m; m=m||{medidor:'h', categoria:'carregadeira'};
+function formMaquina(m, preset){
+  const ed=!!m; m=m||{medidor:'h', categoria:'carregadeira', ...(preset||{})};
   let docs = (m.docs ? m.docs.map(d=>({...d})) : docsPadrao(m.categoria));
   const body=abrir(ed?'Editar equipamento':'Novo equipamento', `
     <form id="fMaq" autocomplete="off">
       <label class="f"><span>Nome (aparece na aba)</span><input class="in" name="nome" required placeholder="Ex.: Caterpillar 924" value="${esc(m.nome||'')}"></label>
-      <label class="f"><span>Categoria <em>(define o checklist da OS)</em></span><select class="in" name="categoria">${Object.entries(CATS).map(([k,v])=>`<option value="${k}" ${m.categoria===k?'selected':''}>${esc(v.nome)}</option>`).join('')}</select></label>
+      <label class="f"><span>Categoria <em>(define o checklist da OS)</em></span><select class="in" name="categoria">${[['veiculo','Frota — veículos'],['maquina','Frota — máquinas'],['fabrica','Fábrica']].map(([g,t])=>`<optgroup label="${t}">${Object.entries(CATS).filter(([,v])=>v.grupo===g).map(([k,v])=>`<option value="${k}" ${m.categoria===k?'selected':''}>${esc(v.nome)}</option>`).join('')}</optgroup>`).join('')}</select></label>
       <div class="grid2">
         <label class="f"><span>Proprietário</span><input class="in" name="dono" list="dlDonos" placeholder="Nome do dono" value="${esc(donoDe(m))}"><datalist id="dlDonos">${donosCadastrados().map(d=>`<option value="${esc(d)}">`).join('')}</datalist></label>
         <label class="f"><span>Situação</span><select class="in" name="situacao">${Object.entries(SITUACOES).map(([k,v])=>`<option value="${k}" ${situacaoDe(m)===k?'selected':''}>${v}</option>`).join('')}</select></label>
@@ -1558,7 +1590,7 @@ $('#btnValores').onclick=()=>{ if(!(window.Cloud&&Cloud.isAdmin&&Cloud.isAdmin()
 (async()=>{
   try{ await seed(); await migrar(); await loadMaquinas(); await calcAlertas(); }catch(e){ $('#main').innerHTML=`<div class="wrap"><div class="empty">Não foi possível abrir o banco de dados do navegador.<br>${esc(e)}</div></div>`; return; }
   const saved=localStorage.getItem('frota.atual');
-  atual = (saved==='__home'||saved==='__alertas'||saved==='__docs'||maquinas.some(m=>m.id===saved)) ? saved : '__home';
+  atual = (saved==='__home'||saved==='__alertas'||saved==='__docs'||saved==='__fab'||maquinas.some(m=>m.id===saved)) ? saved : '__home';
   const cloud = window.Cloud ? await Cloud.init({
     getAll, getOne, put, del,
     onStatus:()=>renderCloudBtn(),
