@@ -1,0 +1,387 @@
+'use strict';
+/* BM Sistemas — Almoxarifado
+ * Itens ficam na mesma tabela dos equipamentos, marcados com categoria 'almox'.
+ * Compras e saídas ficam na tabela de registros (tipo 'compra' / 'saida'), com as linhas em `pecas`
+ * ({itemId, desc, qtd, unit}). Assim usam a mesma sincronização, as mesmas permissões
+ * (só o administrador grava) e os valores ficam protegidos pelo PIN como os custos da OS.
+ * Saída com destino num equipamento aparece também no histórico dele. */
+
+const UNIDADES = ['un','pç','par','jg','cx','kit','L','kg','m','rolo','galão','balde'];
+const ALMOX_ID = '__almox';
+const isAlmox = (m)=> m && m.categoria==='almox';
+let almoxBusca = '';
+
+/* ---------- dados ---------- */
+const itensAlmox = ()=> maquinas.filter(isAlmox).sort((a,b)=>(a.codigo||'').localeCompare(b.codigo||'','pt-BR',{numeric:true}));
+async function movimentosAlmox(){ return (await getAll('revisoes')).filter(r=>r.tipo==='compra'||r.tipo==='saida'); }
+function saldos(movs){
+  const s={};
+  for(const r of movs) for(const l of r.pecas||[]){ if(!l.itemId) continue; const q=Number(l.qtd)||0; s[l.itemId]=(s[l.itemId]||0)+(r.tipo==='compra'?q:-q); }
+  return s;
+}
+function proximoCodigo(){
+  const n=itensAlmox().map(i=>/^ALM-(\d+)$/.exec(i.codigo||'')).filter(Boolean).map(x=>+x[1]);
+  return 'ALM-'+String((n.length?Math.max(...n):0)+1).padStart(4,'0');
+}
+const itemPorCodigo = (c)=> itensAlmox().find(i=>(i.codigo||'').toUpperCase()===String(c||'').trim().toUpperCase() || (i.codigoFabricante && i.codigoFabricante===String(c||'').trim()));
+const rotuloItem = (i)=> `${i.codigo} — ${i.nome}`;
+function achaItemPorTexto(t){
+  t=String(t||'').trim(); if(!t) return null;
+  const cod=t.split(' — ')[0];
+  return itemPorCodigo(cod) || itensAlmox().find(i=>rotuloItem(i).toLowerCase()===t.toLowerCase() || (i.nome||'').toLowerCase()===t.toLowerCase()) || null;
+}
+const fmtQ = (q)=> (Number(q)||0).toLocaleString('pt-BR',{maximumFractionDigits:3});
+
+/* ---------- tela principal ---------- */
+async function renderAlmox(){
+  const main=$('#main');
+  const movs=(await movimentosAlmox()).map(recVis);
+  const sd=saldos(movs), itens=itensAlmox(), adm=souAdmin();
+  const baixo=itens.filter(i=>i.minimo!=null && i.minimo!=='' && (sd[i.id]||0) < Number(i.minimo));
+  const q=almoxBusca.trim().toLowerCase();
+  const vis=itens.filter(i=>!q || [i.codigo,i.nome,i.local,i.codigoFabricante,i.aplicacao].some(x=>(x||'').toLowerCase().includes(q)));
+  const recentes=movs.sort((a,b)=>(b.data||'').localeCompare(a.data||'')||(b.criadoEm||0)-(a.criadoEm||0)).slice(0,15);
+  const nomeEq=(id)=> id===ALMOX_ID?'Uso geral':(maquinas.find(m=>m.id===id)?.nome||'—');
+  main.innerHTML=`<div class="wrap">
+    <div class="home-head"><div><h2>📦 Almoxarifado</h2><small>${itens.length} ite${itens.length!==1?'ns':'m'}</small></div>
+      <span class="sum ${baixo.length?'venc':'ok'}">${baixo.length?`⚠️ ${baixo.length} abaixo do mínimo`:'✔ Estoque ok'}</span></div>
+    ${adm?`<div class="btn-row"><button class="btn pri" id="aCompra">🛒 Lançar compra</button><button class="btn dark" id="aSaida">📤 Registrar saída</button></div>
+    <div class="btn-row mt8"><button class="btn ghost" id="aNovo">＋ Novo item</button><button class="btn ghost" id="aEtq">🏷️ Etiquetas</button></div>`:''}
+    <input class="in mt8" id="aBusca" type="search" placeholder="🔍 Buscar ou ler código (QR / barras)" value="${esc(almoxBusca)}" autocomplete="off">
+    ${baixo.length&&!q?`<h3 class="sec">Abaixo do mínimo (${baixo.length})</h3><div class="list">${baixo.map(i=>linhaItem(i,sd)).join('')}</div>`:''}
+    <h3 class="sec">Itens (${vis.length})</h3>
+    <div class="list">${vis.map(i=>linhaItem(i,sd)).join('') || `<div class="empty">${itens.length?'Nada encontrado.':'Nenhum item ainda. Lance uma compra ou cadastre um item.'}</div>`}</div>
+    ${recentes.length?`<h3 class="sec">Últimas movimentações</h3><div class="list">${recentes.map(r=>`<button class="item mv" data-mv="${esc(r.id)}"><div class="th th-os">${r.tipo==='compra'?'🛒':'📤'}</div>
+      <div class="meta"><b>${r.tipo==='compra'?'Compra':'Saída'} · ${dataBR(r.data)}</b><span>${esc(r.tipo==='compra'?(r.fornecedor||'—')+(r.nf?' · NF '+r.nf:''):nomeEq(r.maquinaId)+(r.retiradoPor?' · '+r.retiradoPor:''))}</span>
+      <span>${esc((r.pecas||[]).map(l=>`${fmtQ(l.qtd)} ${l.desc}`).join(', '))}</span></div>${r.tipo==='compra'?`<div class="cost">${brlVis(r.custo)}</div>`:''}</button>`).join('')}</div>`:''}
+  </div>`;
+  const b=$('#aBusca');
+  b.oninput=()=>{ almoxBusca=b.value; };
+  b.onkeydown=(e)=>{ if(e.key==='Enter'){ const it=itemPorCodigo(b.value); if(it){ almoxBusca=''; detalheItem(it); } else renderAlmox(); } };
+  b.onsearch=()=>{ almoxBusca=b.value; renderAlmox(); };
+  main.querySelectorAll('[data-item]').forEach(x=>x.onclick=()=>detalheItem(maquinas.find(m=>m.id===x.dataset.item)));
+  main.querySelectorAll('[data-mv]').forEach(x=>x.onclick=async()=>detalheMov(await getOne('revisoes',x.dataset.mv)));
+  if(adm){ $('#aCompra').onclick=()=>formCompra(); $('#aSaida').onclick=()=>formSaida(); $('#aNovo').onclick=()=>formItem(); $('#aEtq').onclick=()=>formEtiquetas(); }
+}
+function linhaItem(i,sd){
+  const s=sd[i.id]||0, min=(i.minimo!=null&&i.minimo!=='')?Number(i.minimo):null, baixo=min!=null&&s<min;
+  return `<button class="item" data-item="${esc(i.id)}">${i.foto?`<img class="th" ${imgAttr(i.foto)} alt="">`:`<div class="th th-os">📦</div>`}
+    <div class="meta"><b><span class="tag-os">${esc(i.codigo)}</span> ${esc(i.nome)}</b><span>${esc([i.local, i.aplicacao].filter(Boolean).join(' · ')||'—')}</span>${min!=null?`<span>Mínimo: ${fmtQ(min)} ${esc(i.unidade||'')}</span>`:''}</div>
+    <div class="cost ${baixo?'neg':''}">${fmtQ(s)} ${esc(i.unidade||'')}</div></button>`;
+}
+
+/* ---------- item ---------- */
+function formItem(it, pre){
+  if(!souAdmin()) return;
+  const ed=!!it; it=it||{codigo:proximoCodigo(), unidade:'un', ...(pre||{})};
+  const body=abrir(ed?`Editar ${it.codigo}`:'Novo item do almoxarifado', `
+    <form id="fIt" autocomplete="off">
+      <div class="grid2">
+        <label class="f"><span>Código</span><input class="in" name="codigo" required value="${esc(it.codigo||'')}" style="text-transform:uppercase"></label>
+        <label class="f"><span>Unidade</span><input class="in" name="unidade" list="dlUn" value="${esc(it.unidade||'un')}"><datalist id="dlUn">${UNIDADES.map(u=>`<option value="${u}">`).join('')}</datalist></label>
+      </div>
+      <label class="f"><span>Descrição do item</span><input class="in" name="nome" required placeholder="Ex.: Filtro de óleo Atron 2729" value="${esc(it.nome||'')}"></label>
+      <div class="grid2">
+        <label class="f"><span>Local / prateleira</span><input class="in" name="local" placeholder="Ex.: P2-A3" value="${esc(it.local||'')}"></label>
+        <label class="f"><span>Estoque mínimo</span><input class="in" name="minimo" inputmode="decimal" placeholder="opcional" value="${it.minimo!=null&&it.minimo!==''?esc(String(it.minimo).replace('.',',')):''}"></label>
+      </div>
+      <label class="f"><span>Aplicação</span><input class="in" name="aplicacao" placeholder="Ex.: Atron, Axor, maromba…" value="${esc(it.aplicacao||'')}"></label>
+      <label class="f"><span>Código do fabricante / EAN</span><input class="in" name="codigoFabricante" placeholder="opcional (lê com o leitor)" value="${esc(it.codigoFabricante||'')}"></label>
+      <h3 class="sec">Foto</h3><div class="photo-pick" id="pIt"></div><br>
+      <button class="btn pri" type="submit">💾 Salvar item</button>
+      ${ed?`<br><button type="button" class="btn danger" id="bDelIt">🗑️ Excluir item</button>`:''}
+    </form>`);
+  const f=$('#fIt',body);
+  const pf=photoPicker($('#pIt',body),{multi:false, initial:it.foto?[it.foto]:[], label:'Câmera'});
+  f.onsubmit=async(e)=>{
+    e.preventDefault();
+    const codigo=f.codigo.value.trim().toUpperCase();
+    const dup=itensAlmox().find(x=>x.id!==it.id && (x.codigo||'').toUpperCase()===codigo);
+    if(dup){ toast(`Código ${codigo} já usado em ${dup.nome}`); return; }
+    const obj={...it, id:it.id||('it-'+uid()), categoria:'almox', medidor:'h', docs:[], codigo, nome:f.nome.value.trim(), unidade:f.unidade.value.trim()||'un',
+      local:f.local.value.trim(), minimo:f.minimo.value.trim()?parseBR(f.minimo.value):'', aplicacao:f.aplicacao.value.trim(), codigoFabricante:f.codigoFabricante.value.trim(),
+      foto:pf.get()[0]||null, tipo:'Item do almoxarifado', ordem:it.ordem??9000};
+    await saveRecord('maquinas',obj); await loadMaquinas(); fechar(); toast('Item salvo ✔');
+    if(atual==='__almox') renderAlmox(); else selecionar('__almox');
+  };
+  if(ed) $('#bDelIt',body).onclick=async()=>{
+    const usado=(await movimentosAlmox()).some(r=>(r.pecas||[]).some(l=>l.itemId===it.id));
+    if(!confirm(usado?`${it.codigo} tem compras/saídas lançadas. Excluir o item mesmo assim? (as movimentações ficam, sem o item)`:`Excluir ${it.codigo}?`)) return;
+    await deleteRecord('maquinas',it.id); await loadMaquinas(); fechar(); toast('Item excluído'); renderAlmox();
+  };
+}
+async function detalheItem(it){
+  if(!it) return;
+  const movs=(await movimentosAlmox()).map(recVis).filter(r=>(r.pecas||[]).some(l=>l.itemId===it.id))
+    .sort((a,b)=>(b.data||'').localeCompare(a.data||''));
+  const sd=saldos(movs), s=sd[it.id]||0;
+  const ult=movs.find(r=>r.tipo==='compra');
+  const ulL=ult&&(ult.pecas||[]).find(l=>l.itemId===it.id);
+  const nomeEq=(id)=> id===ALMOX_ID?'Uso geral':(maquinas.find(m=>m.id===id)?.nome||'—');
+  const body=abrir(`${it.codigo} — ${it.nome}`, `
+    ${it.foto?`<div class="gallery"><figure><img ${imgAttr(it.foto)} alt=""></figure></div>`:''}
+    <div class="rec-valor"><small>Saldo em estoque</small><b>${fmtQ(s)} ${esc(it.unidade||'')}</b><span>${it.minimo!==''&&it.minimo!=null?`Mínimo: ${fmtQ(it.minimo)} ${esc(it.unidade||'')}`:'Sem estoque mínimo definido'}</span></div>
+    <dl class="kv">
+      <div><dt>Local</dt><dd>${esc(it.local||'—')}</dd></div>
+      <div><dt>Aplicação</dt><dd>${esc(it.aplicacao||'—')}</dd></div>
+      <div><dt>Cód. fabricante</dt><dd>${esc(it.codigoFabricante||'—')}</dd></div>
+      <div><dt>Última compra</dt><dd>${ult?`${dataBR(ult.data)} · ${esc(ult.fornecedor||'—')}${ulL&&ulL.unit!=null?` · ${brlVis(ulL.unit)}/${esc(it.unidade||'un')}`:''}`:'—'}</dd></div>
+    </dl>
+    <h3 class="sec">Movimentações (${movs.length})</h3>
+    <div class="list">${movs.map(r=>{ const l=(r.pecas||[]).filter(x=>x.itemId===it.id).reduce((a,x)=>a+(Number(x.qtd)||0),0);
+      return `<button class="item mv" data-mv="${esc(r.id)}"><div class="th th-os">${r.tipo==='compra'?'🛒':'📤'}</div><div class="meta"><b>${r.tipo==='compra'?'+':'−'}${fmtQ(l)} ${esc(it.unidade||'')} · ${dataBR(r.data)}</b>
+      <span>${esc(r.tipo==='compra'?(r.fornecedor||'Compra')+(r.nf?' · NF '+r.nf:''):nomeEq(r.maquinaId)+(r.retiradoPor?' · '+r.retiradoPor:''))}</span></div></button>`; }).join('')||'<div class="empty">Sem movimentações.</div>'}</div>
+    <div class="stack mt8">
+      <button class="btn pri" id="iEtq">🏷️ Imprimir etiqueta</button>
+      ${souAdmin()?`<div class="btn-row"><button class="btn dark" id="iCompra">🛒 Compra</button><button class="btn dark" id="iSaida">📤 Saída</button></div>
+      <button class="btn ghost" id="iEdit">✎ Editar item</button>`:''}
+    </div>`);
+  body.querySelectorAll('[data-mv]').forEach(x=>x.onclick=async()=>detalheMov(await getOne('revisoes',x.dataset.mv)));
+  $('#iEtq',body).onclick=()=>formEtiquetas([{id:it.id, qtd:1}]);
+  if(souAdmin()){ $('#iCompra',body).onclick=()=>formCompra(null,[it]); $('#iSaida',body).onclick=()=>formSaida(null,[it]); $('#iEdit',body).onclick=()=>formItem(it); }
+}
+
+/* ---------- linhas (compra / saída) ---------- */
+function editorLinhas(container, linhas, {comValor}){
+  const dl=`<datalist id="dlItens">${itensAlmox().map(i=>`<option value="${esc(rotuloItem(i))}">`).join('')}</datalist>`;
+  function render(){
+    container.innerHTML = dl + (linhas.map((l,i)=>`<div class="pc" data-i="${i}">
+      <input class="in" data-k="desc" list="dlItens" placeholder="Código ou descrição (novo item é criado)" value="${esc(l.itemId?rotuloItem(maquinas.find(m=>m.id===l.itemId)||{codigo:'?',nome:l.desc}):l.desc||'')}">
+      <div class="pc-row"><label><small>Qtd</small><input class="in" data-k="qtd" inputmode="decimal" value="${esc(String(l.qtd??1).replace('.',','))}"></label>
+      ${comValor?`<label><small>Valor unit. (R$)</small><input class="in" data-k="unit" inputmode="decimal" placeholder="0,00" value="${l.unit!=null?esc(Number(l.unit).toFixed(2).replace('.',',')):''}"></label>
+      <div class="pc-tot"><small>Total</small><b data-tot>${brl((Number(l.qtd)||0)*(Number(l.unit)||0))}</b></div>`:'<div></div><div></div>'}
+      <button type="button" class="pc-rm" aria-label="Remover">✕</button></div></div>`).join('') || '<p class="note">Nenhum item.</p>');
+    container.querySelectorAll('.pc').forEach(el=>{ const i=+el.dataset.i;
+      el.querySelectorAll('[data-k]').forEach(inp=>inp.oninput=inp.onchange=()=>{ const k=inp.dataset.k;
+        if(k==='desc'){ const it=achaItemPorTexto(inp.value); linhas[i].itemId=it?it.id:null; linhas[i].desc=it?it.nome:inp.value.trim(); }
+        else linhas[i][k]=parseBR(inp.value);
+        const t=el.querySelector('[data-tot]'); if(t) t.textContent=brl((Number(linhas[i].qtd)||0)*(Number(linhas[i].unit)||0));
+        container.dispatchEvent(new Event('totais')); });
+      el.querySelector('.pc-rm').onclick=()=>{ linhas.splice(i,1); render(); container.dispatchEvent(new Event('totais')); }; });
+  }
+  render();
+  return {render, add:(l)=>{ linhas.push(l||{itemId:null, desc:'', qtd:1, unit:null}); render(); const ls=container.querySelectorAll('.pc'); ls[ls.length-1]?.querySelector('input')?.focus(); }};
+}
+async function resolverLinhas(linhas){
+  // Cria itens novos para descrições que não existem no cadastro
+  const novos=[];
+  for(const l of linhas){
+    if(l.itemId || !(l.desc||'').trim()) continue;
+    const ex=achaItemPorTexto(l.desc); if(ex){ l.itemId=ex.id; l.desc=ex.nome; continue; }
+    const it={id:'it-'+uid(), categoria:'almox', medidor:'h', docs:[], codigo:proximoCodigo(), nome:l.desc.trim(), unidade:'un', local:'', minimo:'', aplicacao:'', codigoFabricante:'', foto:null, tipo:'Item do almoxarifado', ordem:9000};
+    await saveRecord('maquinas',it); await loadMaquinas(); l.itemId=it.id; novos.push(it);
+  }
+  return novos;
+}
+
+/* ---------- compra ---------- */
+function formCompra(r, itensPre){
+  if(!souAdmin()) return;
+  const ed=!!r; r=r?{...recVis(r)}:{data:hoje()};
+  const linhas=(r.pecas||(itensPre||[]).map(i=>({itemId:i.id, desc:i.nome, qtd:1, unit:null}))).map(l=>({...l}));
+  if(!linhas.length) linhas.push({itemId:null, desc:'', qtd:1, unit:null});
+  const body=abrir(ed?'Editar compra':'🛒 Lançar compra', `
+    <form id="fCp" autocomplete="off" novalidate>
+      <div class="grid2">
+        <label class="f"><span>Data</span><input class="in" type="date" name="data" value="${esc(r.data||hoje())}"></label>
+        <label class="f"><span>Nota fiscal nº</span><input class="in" name="nf" inputmode="numeric" placeholder="opcional" value="${esc(r.nf||'')}"></label>
+      </div>
+      <label class="f"><span>Fornecedor</span><input class="in" name="fornecedor" list="dlForn" placeholder="Ex.: Norte Equipamentos" value="${esc(r.fornecedor||'')}"><datalist id="dlForn"></datalist></label>
+      <h3 class="sec">Itens comprados</h3>
+      <div id="cpL"></div>
+      <button type="button" class="btn ghost mt8" id="cpAdd">＋ Adicionar item</button>
+      <div class="totbox mt8"><small>Total da compra</small><b id="cpTot">R$ 0,00</b></div>
+      ${!valoresLiberados() && window.Cloud && Cloud.isEnabled && Cloud.isEnabled()?`<p class="note">🔒 Para gravar os valores, toque em <b>Mostrar valores</b> e digite o PIN antes de salvar.</p>`:''}
+      <label class="f"><span>Observações</span><textarea class="in" name="obs" rows="2">${esc(r.observacoes||'')}</textarea></label>
+      ${ed?'':`<label class="chk"><input type="checkbox" id="cpEtq" checked> Imprimir etiquetas dos itens depois de salvar</label>`}
+      <br><button class="btn pri" type="submit">💾 Salvar compra</button>
+      ${ed?`<br><button type="button" class="btn danger" id="cpDel">🗑️ Excluir compra</button>`:''}
+    </form>`);
+  getAll('revisoes').then(all=>{ const fs=[...new Set(all.filter(x=>x.tipo==='compra').map(x=>x.fornecedor).filter(Boolean))]; $('#dlForn',body).innerHTML=fs.map(x=>`<option value="${esc(x)}">`).join(''); });
+  const f=$('#fCp',body), cont=$('#cpL',body);
+  const tot=()=>{ const t=linhas.reduce((s,l)=>s+(Number(l.qtd)||0)*(Number(l.unit)||0),0); $('#cpTot',body).textContent=brl(t); return t; };
+  const ed2=editorLinhas(cont, linhas, {comValor:true}); cont.addEventListener('totais',tot); tot();
+  $('#cpAdd',body).onclick=()=>ed2.add();
+  f.onsubmit=async(e)=>{
+    e.preventDefault();
+    const ls=linhas.filter(l=>(l.itemId||(l.desc||'').trim()) && Number(l.qtd)>0);
+    if(!ls.length){ toast('Inclua pelo menos um item com quantidade'); return; }
+    const novos=await resolverLinhas(ls);
+    const obj={...r, id:r.id||uid(), tipo:'compra', maquinaId:ALMOX_ID, data:f.data.value||hoje(), nf:f.nf.value.trim(), fornecedor:f.fornecedor.value.trim(),
+      pecas:ls.map(l=>({itemId:l.itemId, desc:(maquinas.find(m=>m.id===l.itemId)||{}).nome||l.desc, qtd:Number(l.qtd)||0, unit:l.unit??null})),
+      custo:tot(), observacoes:f.obs.value.trim(), criadoEm:r.criadoEm||Date.now()};
+    try{ await saveRecord('revisoes',obj); }catch(err){ alert('Erro ao salvar: '+err); return; }
+    const imprimir=!ed && $('#cpEtq',body)?.checked;
+    fechar(); toast(`Compra salva ✔${novos.length?` · ${novos.length} item(ns) novo(s)`:''}`); await refresh();
+    if(imprimir) formEtiquetas(obj.pecas.map(l=>({id:l.itemId, qtd:1})));
+  };
+  if(ed) $('#cpDel',body).onclick=async()=>{ if(!confirm('Excluir esta compra? O estoque volta ao que era antes.')) return; await deleteRecord('revisoes',r.id); fechar(); toast('Compra excluída'); refresh(); };
+}
+
+/* ---------- saída ---------- */
+async function formSaida(r, itensPre){
+  if(!souAdmin()) return;
+  const ed=!!r; r=r?{...r}:{data:hoje(), maquinaId:ALMOX_ID};
+  const linhas=(r.pecas||(itensPre||[]).map(i=>({itemId:i.id, desc:i.nome, qtd:1}))).map(l=>({...l}));
+  if(!linhas.length) linhas.push({itemId:null, desc:'', qtd:1});
+  const sd=saldos(await movimentosAlmox());
+  const eqs=maquinas.filter(m=>!isAlmox(m) && situacaoDe(m)!=='vendido');
+  const body=abrir(ed?'Editar saída':'📤 Registrar saída', `
+    <form id="fSd" autocomplete="off" novalidate>
+      <div class="grid2">
+        <label class="f"><span>Data</span><input class="in" type="date" name="data" value="${esc(r.data||hoje())}"></label>
+        <label class="f"><span>Retirado por</span><input class="in" name="retiradoPor" list="dlMecS" placeholder="Nome" value="${esc(r.retiradoPor||'')}"><datalist id="dlMecS"></datalist></label>
+      </div>
+      <label class="f"><span>Destino (equipamento)</span><select class="in" name="destino"><option value="${ALMOX_ID}">Uso geral / sem equipamento</option>
+        ${eqs.map(m=>`<option value="${esc(m.id)}" ${r.maquinaId===m.id?'selected':''}>${esc(m.nome)}${m.placa?' · '+esc(m.placa):''}</option>`).join('')}</select></label>
+      <h3 class="sec">Itens retirados</h3>
+      <div id="sdL"></div>
+      <button type="button" class="btn ghost mt8" id="sdAdd">＋ Adicionar item</button>
+      <label class="f mt8"><span>Observações</span><textarea class="in" name="obs" rows="2" placeholder="Ex.: troca na OS 0012">${esc(r.observacoes||'')}</textarea></label>
+      <br><button class="btn pri" type="submit">💾 Salvar saída</button>
+      ${ed?`<br><button type="button" class="btn danger" id="sdDel">🗑️ Excluir saída</button>`:''}
+    </form>`);
+  fillMecanicos($('#dlMecS',body));
+  const f=$('#fSd',body), cont=$('#sdL',body);
+  const ed2=editorLinhas(cont, linhas, {comValor:false});
+  $('#sdAdd',body).onclick=()=>ed2.add();
+  f.onsubmit=async(e)=>{
+    e.preventDefault();
+    const ls=linhas.filter(l=>Number(l.qtd)>0 && (l.itemId||(l.desc||'').trim()));
+    if(!ls.length){ toast('Inclua pelo menos um item com quantidade'); return; }
+    const semCad=ls.filter(l=>!l.itemId && !achaItemPorTexto(l.desc));
+    if(semCad.length){ toast(`Item não cadastrado: ${semCad[0].desc}`); return; }
+    for(const l of ls) if(!l.itemId){ const it=achaItemPorTexto(l.desc); l.itemId=it.id; }
+    const antes=ed?saldos((r.pecas||[]).length?[{tipo:'compra',pecas:r.pecas}]:[]):{};
+    const falta=ls.filter(l=>(sd[l.itemId]||0)+(antes[l.itemId]||0) < Number(l.qtd));
+    if(falta.length && !confirm(`Saldo insuficiente para: ${falta.map(l=>(maquinas.find(m=>m.id===l.itemId)||{}).codigo).join(', ')}. Registrar mesmo assim?`)) return;
+    const obj={...r, id:r.id||uid(), tipo:'saida', maquinaId:f.destino.value, data:f.data.value||hoje(), retiradoPor:f.retiradoPor.value.trim(),
+      pecas:ls.map(l=>({itemId:l.itemId, desc:(maquinas.find(m=>m.id===l.itemId)||{}).nome||l.desc, qtd:Number(l.qtd)||0})),
+      observacoes:f.obs.value.trim(), criadoEm:r.criadoEm||Date.now()};
+    try{ await saveRecord('revisoes',obj); }catch(err){ alert('Erro ao salvar: '+err); return; }
+    fechar(); toast('Saída registrada ✔'); await refresh();
+  };
+  if(ed) $('#sdDel',body).onclick=async()=>{ if(!confirm('Excluir esta saída? O estoque volta ao que era antes.')) return; await deleteRecord('revisoes',r.id); fechar(); toast('Saída excluída'); refresh(); };
+}
+
+/* ---------- detalhe da movimentação ---------- */
+function detalheMov(r){
+  if(!r) return; r=recVis(r);
+  const compra=r.tipo==='compra';
+  const nomeEq=(id)=> id===ALMOX_ID?'Uso geral':(maquinas.find(m=>m.id===id)?.nome||'—');
+  const cod=(l)=> (maquinas.find(m=>m.id===l.itemId)||{}).codigo||'—';
+  const body=abrir(`${compra?'Compra':'Saída'} — ${dataBR(r.data)}`, `
+    <dl class="kv">
+      ${compra?`<div><dt>Fornecedor</dt><dd>${esc(r.fornecedor||'—')}</dd></div><div><dt>Nota fiscal</dt><dd>${esc(r.nf||'—')}</dd></div>`
+              :`<div><dt>Destino</dt><dd>${esc(nomeEq(r.maquinaId))}</dd></div><div><dt>Retirado por</dt><dd>${esc(r.retiradoPor||'—')}</dd></div>`}
+    </dl>
+    <div class="block"><small>Itens</small><table class="tb">${(r.pecas||[]).map(l=>`<tr><td><b>${esc(cod(l))}</b> ${esc(l.desc)}</td><td>${fmtQ(l.qtd)}×</td>${compra?`<td>${brlVis((Number(l.qtd)||0)*(Number(l.unit)||0))}</td>`:''}</tr>`).join('')}</table></div>
+    ${compra?`<dl class="kv"><div><dt><b>Total</b></dt><dd>${brlVis(r.custo)}</dd></div></dl>`:''}
+    ${r.observacoes?`<div class="block"><small>Observações</small>${esc(r.observacoes)}</div>`:''}
+    <div class="stack">
+      ${compra?`<button class="btn pri" id="mvEtq">🏷️ Imprimir etiquetas destes itens</button>`:''}
+      ${souAdmin()?`<button class="btn ghost" id="mvEdit">✎ Editar</button>`:''}
+    </div>`);
+  if(compra) $('#mvEtq',body).onclick=()=>formEtiquetas((r.pecas||[]).filter(l=>l.itemId).map(l=>({id:l.itemId, qtd:1})));
+  if(souAdmin()) $('#mvEdit',body).onclick=async()=>{ const raw=await getOne('revisoes',r.id); compra?formCompra(raw):formSaida(raw); };
+}
+
+/* ---------- etiquetas (Zebra ZD220 · 100 × 150 mm · 203 dpi) ---------- */
+const C128 = ['212222','222122','222221','121223','121322','131222','122213','122312','132212','221213','221312','231212','112232','122132','122231','113222','123122','123221','223211','221132','221231','213212','223112','312131','311222','321122','321221','312212','322112','322211','212123','212321','232121','111323','131123','131321','112313','132113','132311','211313','231113','231311','112133','112331','132131','113123','113321','133121','313121','211331','231131','213113','213311','213131','311123','311321','331121','312113','312311','332111','314111','221411','431111','111224','111422','121124','121421','141122','141221','112214','112412','122114','122411','142112','142211','241211','221114','413111','241112','134111','111242','121142','121241','114212','124112','124211','411212','421112','421211','212141','214121','412121','111143','111341','131141','114113','114311','411113','411311','113141','114131','311141','411131','211412','211214','211232','2331112'];
+/* Code 128 conjunto B: devolve a sequência de larguras (barra, espaço, …) em módulos */
+function code128(txt){
+  txt=String(txt).replace(/[^\x20-\x7E]/g,'');
+  const vals=[104, ...[...txt].map(c=>c.charCodeAt(0)-32)];
+  let sum=104; for(let i=1;i<vals.length;i++) sum+=vals[i]*i;
+  vals.push(sum%103, 106);
+  return vals.map(v=>C128[v]).join('').split('').map(Number);
+}
+function desenhaCode128(doc, txt, x, y, w, h){
+  const ws=code128(txt), tot=ws.reduce((a,b)=>a+b,0), mod=w/tot; let cx=x;
+  doc.setFillColor(0,0,0);
+  ws.forEach((n,i)=>{ if(i%2===0) doc.rect(cx,y,n*mod,h,'F'); cx+=n*mod; });
+}
+function desenhaQR(doc, txt, x, y, size){
+  const m=QRLib.matrix(txt,'M'), n=m.length, q=4, cell=size/(n+2*q);
+  doc.setFillColor(0,0,0);
+  for(let i=0;i<n;i++) for(let j=0;j<n;j++) if(m[i][j]) doc.rect(x+(j+q)*cell, y+(i+q)*cell, cell+0.02, cell+0.02, 'F');
+}
+async function pdfEtiquetas(lista){
+  const jsPDF=await ensurePDF();
+  const doc=new jsPDF({unit:'mm', format:[100,150], orientation:'portrait', compress:true});
+  let first=true;
+  for(const {it,qtd} of lista){ for(let k=0;k<qtd;k++){
+    if(!first) doc.addPage([100,150],'portrait'); first=false;
+    const W=100, M=5;
+    doc.setTextColor(0,0,0); doc.setFont('helvetica','bold'); doc.setFontSize(30);
+    doc.text(pdfTxt(it.codigo),W/2,17,{align:'center'});
+    doc.setLineWidth(0.4); doc.line(M,21,W-M,21);
+    doc.setFontSize(15); const nl=doc.splitTextToSize(pdfTxt(it.nome),W-2*M).slice(0,3);
+    doc.text(nl,W/2,29,{align:'center',lineHeightFactor:1.15});
+    desenhaQR(doc, it.codigo, (W-62)/2, 44, 62);
+    desenhaCode128(doc, it.codigo, 10, 109, 80, 18);
+    doc.setFont('courier','bold'); doc.setFontSize(13); doc.text(pdfTxt(it.codigo),W/2,132,{align:'center'});
+    doc.setFont('helvetica','normal'); doc.setFontSize(11);
+    const rod=[it.local?'Local: '+it.local:'', 'Unid.: '+(it.unidade||'un')].filter(Boolean).join('   ');
+    doc.text(pdfTxt(rod),W/2,140,{align:'center'});
+    if(it.aplicacao){ doc.setFontSize(9); doc.text(pdfTxt(doc.splitTextToSize('Aplicação: '+it.aplicacao,W-2*M)[0]),W/2,146,{align:'center'}); }
+  } }
+  return doc.output('blob');
+}
+/* ZPL para mandar direto à Zebra (Zebra Setup Utilities, ou no Mac: lp -o raw arquivo.zpl) */
+function zplEtiquetas(lista){
+  const z=(s)=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[\^~\\]/g,' ').replace(/[^\x20-\x7E]/g,'');
+  const out=[];
+  for(const {it,qtd} of lista){
+    const nome=z(it.nome); const l1=nome.slice(0,32), l2=nome.slice(32,64);
+    out.push(`^XA^CI28^PW800^LL1200^LH0,0
+^FO0,50^FB800,1,0,C^A0N,90,90^FD${z(it.codigo)}^FS
+^FO40,160^GB720,3,3^FS
+^FO0,190^FB800,2,10,C^A0N,48,44^FD${l1}${l2?'\\&'+l2:''}^FS
+^FO230,320^BQN,2,10^FDMA,${z(it.codigo)}^FS
+^FO100,870^BY3,3,150^BCN,150,Y,N,N^FD${z(it.codigo)}^FS
+^FO0,1110^FB800,1,0,C^A0N,34,34^FD${z([it.local?'Local: '+it.local:'','Unid.: '+(it.unidade||'un')].filter(Boolean).join('   '))}^FS
+^PQ${qtd||1}
+^XZ`);
+  }
+  return out.join('\n');
+}
+function formEtiquetas(pre){
+  const itens=itensAlmox();
+  if(!itens.length){ toast('Cadastre itens primeiro'); return; }
+  const sel=new Map((pre||[]).map(p=>[p.id,p.qtd||1]));
+  const body=abrir('🏷️ Etiquetas — Zebra 100 × 150 mm', `
+    <p class="note">Marque os itens e a quantidade de etiquetas. Cada etiqueta tem <b>QR code</b>, <b>código de barras (Code 128)</b>, código e descrição.</p>
+    <input class="in" id="eBusca" type="search" placeholder="🔍 Filtrar">
+    <div class="list mt8" id="eList"></div>
+    <div class="stack mt8">
+      <button class="btn pri" id="ePdf">🖨️ Gerar PDF para imprimir</button>
+      <button class="btn ghost" id="eZpl">⬇️ Baixar ZPL (envio direto à Zebra)</button>
+    </div>
+    <p class="note">Na hora de imprimir o PDF: escolha a <b>ZDesigner ZD220</b>, papel <b>100 × 150 mm</b> e escala <b>100% / tamanho real</b> (sem "ajustar à página").</p>`);
+  const render=()=>{ const q=$('#eBusca',body).value.trim().toLowerCase();
+    $('#eList',body).innerHTML=itens.filter(i=>!q||rotuloItem(i).toLowerCase().includes(q)).map(i=>`<div class="item etq"><label class="chk"><input type="checkbox" data-id="${esc(i.id)}" ${sel.has(i.id)?'checked':''}> <b>${esc(i.codigo)}</b> ${esc(i.nome)}</label>
+      <input class="in sm" data-q="${esc(i.id)}" inputmode="numeric" value="${sel.get(i.id)||1}" style="width:64px;margin:0"></div>`).join('');
+    $('#eList',body).querySelectorAll('[data-id]').forEach(c=>c.onchange=()=>{ if(c.checked) sel.set(c.dataset.id, Number($(`[data-q="${c.dataset.id}"]`,body).value)||1); else sel.delete(c.dataset.id); });
+    $('#eList',body).querySelectorAll('[data-q]').forEach(c=>c.oninput=()=>{ if(sel.has(c.dataset.q)) sel.set(c.dataset.q, Math.max(1,parseInt(c.value,10)||1)); });
+  };
+  $('#eBusca',body).oninput=render; render();
+  const lista=()=>[...sel.entries()].map(([id,qtd])=>({it:maquinas.find(m=>m.id===id), qtd})).filter(x=>x.it);
+  $('#ePdf',body).onclick=async()=>{
+    const l=lista(); if(!l.length){ toast('Marque pelo menos um item'); return; }
+    toast('Gerando etiquetas…',4000);
+    let blob; try{ blob=await pdfEtiquetas(l); }catch(e){ alert('Não foi possível gerar: '+(e.message||e)); return; }
+    const n=l.reduce((a,x)=>a+x.qtd,0), nome=`etiquetas-${hoje()}.pdf`, url=URL.createObjectURL(blob), file=new File([blob],nome,{type:'application/pdf'});
+    const b2=abrir('Etiquetas prontas', `<div class="block pdf-ok"><b>🏷️ ${n} etiqueta${n>1?'s':''}</b><br><small>100 × 150 mm · uma por página</small></div>
+      <div class="stack"><a class="btn pri" href="${url}" target="_blank" rel="noopener">🖨️ Abrir para imprimir</a>
+      <a class="btn dark" href="${url}" download="${nome}">⬇️ Baixar PDF</a><button class="btn ghost" id="eSh">📤 Compartilhar</button></div>
+      <p class="note">Impressora: <b>ZDesigner ZD220</b> · papel <b>100 × 150 mm</b> · escala <b>100%</b>.</p>`);
+    if(!(navigator.canShare&&navigator.canShare({files:[file]}))) $('#eSh',b2).hidden=true;
+    $('#eSh',b2).onclick=async()=>{ try{ await navigator.share({files:[file], title:'Etiquetas'}); }catch(_){} };
+  };
+  $('#eZpl',body).onclick=()=>{
+    const l=lista(); if(!l.length){ toast('Marque pelo menos um item'); return; }
+    const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([zplEtiquetas(l)],{type:'text/plain'})); a.download=`etiquetas-${hoje()}.zpl`;
+    document.body.appendChild(a); a.click(); a.remove(); toast('Arquivo ZPL baixado');
+  };
+}

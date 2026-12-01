@@ -192,3 +192,7 @@ canvas.sig{display:block;width:100%;height:170px;background:#fff linear-gradient
 .rec-valor small{display:block;color:#cbd5e1;font-size:12px;text-transform:uppercase}.rec-valor b{display:block;font-size:28px;color:#fbbf24}.rec-valor span{display:block;font-size:13px;color:#e5e7eb}
 .item .meta b .tag-os{display:inline;color:#fbbf24;font-size:13px}
 .item .meta b .tag-os.rec{background:#166534;color:#fff}
+.item .cost.neg{color:var(--red)}
+.chk{display:flex;align-items:center;gap:8px;font-size:15px;margin:10px 2px}
+.chk input{width:22px;height:22px}
+.item.etq{cursor:default;justify-content:space-between}.item.etq .chk{margin:0;flex:1;min-width:0}

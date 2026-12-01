@@ -1,6 +1,6 @@
 'use strict';
 /* BM Sistemas — Controle de Frota — PWA offline. Dados ficam no aparelho (IndexedDB). */
-const APP_VERSION = '2.4.0';
+const APP_VERSION = '2.5.0';
 const MAX_PX = 1280, JPEG_Q = 0.8;
 
 /* Categorias: definem campos (série x chassi/placa), itens de vencimento e checklist da OS */
@@ -24,6 +24,7 @@ const CATS = {
   secador:{nome:'Secador', grupo:'fabrica'},
   forno:{nome:'Forno', grupo:'fabrica'},
   fabrica:{nome:'Outro equipamento da fábrica', grupo:'fabrica'},
+  almox:{nome:'Item do almoxarifado', grupo:'almox'},
 };
 const isFab = (m)=> (CATS[m.categoria]||{}).grupo==='fabrica';
 /* Permissões: sem nuvem (uso local) = administrador. Com nuvem, só o admin altera; membros só criam OS. */
@@ -338,7 +339,8 @@ function renderTabs(){
     + `<button class="tab nav" data-id="__alertas" aria-selected="${atual==='__alertas'}">⚠️ Alertas${alertas.length?`<span class="bdg ${alertas.some(x=>x.s.st==='venc')?'venc':'prox'}">${alertas.length}</span>`:''}</button>`
     + `<button class="tab nav" data-id="__docs" aria-selected="${atual==='__docs'}">📄 Documentos</button>`
     + `<button class="tab nav" data-id="__fab" aria-selected="${atual==='__fab'}">🏭 Fábrica</button>`
-    + maquinas.filter(m=>situacaoDe(m)!=='vendido' && (!isFab(m) || m.id===atual)).map(m=>`<button class="tab" role="tab" data-id="${esc(m.id)}" aria-selected="${m.id===atual}">${m.foto?`<img ${imgAttr(m.foto)} alt="">`:''}${esc(m.nome)}${badgeHTML(m.id)}</button>`).join('')
+    + `<button class="tab nav" data-id="__almox" aria-selected="${atual==='__almox'}">📦 Almoxarifado</button>`
+    + maquinas.filter(m=>!isAlmox(m) && situacaoDe(m)!=='vendido' && (!isFab(m) || m.id===atual)).map(m=>`<button class="tab" role="tab" data-id="${esc(m.id)}" aria-selected="${m.id===atual}">${m.foto?`<img ${imgAttr(m.foto)} alt="">`:''}${esc(m.nome)}${badgeHTML(m.id)}</button>`).join('')
     + (souAdmin()?`<button class="tab add" id="tabAdd">＋ Novo</button>`:'');
   el.querySelectorAll('.tab[data-id]').forEach(b=>b.onclick=()=>selecionar(b.dataset.id));
   if($('#tabAdd')) $('#tabAdd').onclick=()=>formMaquina();
@@ -354,6 +356,7 @@ async function renderMain(){
   if(atual==='__alertas') return renderAlertas();
   if(atual==='__docs') return renderDocumentos();
   if(atual==='__fab') return renderFabrica();
+  if(atual==='__almox') return renderAlmox();
   const m = maquinas.find(x=>x.id===atual);
   if(!m) return renderHome();
   return renderMaquina(m);
@@ -379,7 +382,7 @@ function cardHTML(m){
 function renderHome(){
   const main=$('#main');
   const nv=alertas.filter(x=>x.s.st==='venc').length, np=alertas.length-nv;
-  const vis=maquinas.filter(m=>!isFab(m) && passaFiltro(m));
+  const vis=maquinas.filter(m=>!isFab(m) && !isAlmox(m) && passaFiltro(m));
   const ativos=vis.filter(m=>situacaoDe(m)!=='vendido'), vendidos=vis.filter(m=>situacaoDe(m)==='vendido');
   main.innerHTML=`<div class="wrap">
     <div class="home-head"><div><h2>Frota</h2><small>${ativos.length} em uso${vendidos.length?` · ${vendidos.length} vendido${vendidos.length>1?'s':''}`:''}</small></div>
@@ -419,7 +422,7 @@ const SIGLA = (nome)=>{ const n=nome.toLowerCase();
 async function renderDocumentos(){
   const main=$('#main');
   const regs=await getAll('revisoes');
-  const vis=maquinas.filter(m=>!isFab(m) && passaFiltro(m) && situacaoDe(m)!=='vendido');
+  const vis=maquinas.filter(m=>!isFab(m) && !isAlmox(m) && passaFiltro(m) && situacaoDe(m)!=='vendido');
   const grupos={}; for(const m of vis){ const g=donoDe(m)||'Sem dono definido'; (grupos[g]=grupos[g]||[]).push(m); }
   const ordemG=[...DONOS, ...Object.keys(grupos).filter(g=>!DONOS.includes(g)&&g!=='Sem dono definido'), 'Sem dono definido'].filter(g=>grupos[g]);
   const linha=(m)=>{ const leit=leituraAtual(m, regs.filter(r=>r.maquinaId===m.id));
@@ -440,7 +443,7 @@ async function renderDocumentos(){
 function exportarCSV(regs){
   const q=(v)=>`"${String(v??'').replace(/"/g,'""')}"`;
   const rows=[['Proprietário','Equipamento','Situação','Categoria','Placa','Renavam','Chassi/Série','Item','Vencimento','Próx. leitura','Status','Detalhe']];
-  for(const m of maquinas.filter(passaFiltro)){ const leit=leituraAtual(m, regs.filter(r=>r.maquinaId===m.id));
+  for(const m of maquinas.filter(m=>!isAlmox(m) && passaFiltro(m))){ const leit=leituraAtual(m, regs.filter(r=>r.maquinaId===m.id));
     const base=[donoDe(m)||'Sem dono', m.nome, SITUACOES[situacaoDe(m)], CATS[m.categoria]?.nome||'', m.placa||'', m.renavam||'', m.chassi||m.serie||''];
     const docs=m.docs||[]; if(!docs.length) rows.push([...base,'','','','','']);
     for(const d of docs){ const s=statusDoc(d,m,leit); rows.push([...base, d.nome, d.vence?dataBR(d.vence):'', d.prox??'', s.txt, s.det]); } }
@@ -510,9 +513,11 @@ async function renderMaquina(m){
     </div>`;
   $('#bOS').onclick=()=>formOS(m);
   if(souAdmin()){ $('#bNova').onclick=()=>formRevisao(m); $('#bRecibo').onclick=()=>formRecibo(m); $('#bEditM').onclick=()=>formMaquina(m); $('#bEdD').onclick=()=>formMaquina(m); }
-  main.querySelectorAll('.item').forEach(b=>b.onclick=async()=>{ const r=await getOne('revisoes',b.dataset.id); if(r && r.tipo==='os') detalheOS(m,r); else if(r && r.tipo==='recibo') detalheRecibo(m,r); else detalhe(m,r); });
+  main.querySelectorAll('.item').forEach(b=>b.onclick=async()=>{ const r=await getOne('revisoes',b.dataset.id); if(r && r.tipo==='os') detalheOS(m,r); else if(r && r.tipo==='recibo') detalheRecibo(m,r); else if(r && r.tipo==='saida') detalheMov(r); else detalhe(m,r); });
 }
 function itemRev(m,r){
+  if(r.tipo==='saida') return `<button class="item" data-id="${esc(r.id)}"><div class="th th-os">📦</div>
+    <div class="meta"><b><span class="tag-os rec">Almoxarifado</span> ${dataBR(r.data)}</b><span>${esc(r.retiradoPor||'—')}</span><span>${esc((r.pecas||[]).map(l=>`${fmtQ(l.qtd)} ${l.desc}`).join(', '))}</span></div></button>`;
   if(r.tipo==='recibo') return `<button class="item" data-id="${esc(r.id)}">${(r.fotosMaquina&&r.fotosMaquina[0])?`<img class="th" ${imgAttr(r.fotosMaquina[0])} alt="">`:`<div class="th th-os">🧾</div>`}
     <div class="meta"><b><span class="tag-os rec">Recibo ${pad4(r.numero)}</span> ${dataBR(r.data)}</b><span>${esc(r.recebedor||'—')} · ${esc(r.forma||'')}</span><span>${esc(r.referente||'—')}</span></div>
     <div class="cost">${brl(r.valor)}</div></button>`;
@@ -1631,7 +1636,7 @@ $('#btnValores').onclick=()=>{ if(!(window.Cloud&&Cloud.isAdmin&&Cloud.isAdmin()
 (async()=>{
   try{ await seed(); await migrar(); await loadMaquinas(); await calcAlertas(); }catch(e){ $('#main').innerHTML=`<div class="wrap"><div class="empty">Não foi possível abrir o banco de dados do navegador.<br>${esc(e)}</div></div>`; return; }
   const saved=localStorage.getItem('frota.atual');
-  atual = (saved==='__home'||saved==='__alertas'||saved==='__docs'||saved==='__fab'||maquinas.some(m=>m.id===saved)) ? saved : '__home';
+  atual = (saved==='__home'||saved==='__alertas'||saved==='__docs'||saved==='__fab'||saved==='__almox'||maquinas.some(m=>m.id===saved)) ? saved : '__home';
   const cloud = window.Cloud ? await Cloud.init({
     getAll, getOne, put, del,
     onStatus:()=>renderCloudBtn(),

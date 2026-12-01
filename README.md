@@ -38,3 +38,13 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 - **Membros:** veem tudo e só **criam OS nova**. Depois de lançada, a OS fica "Aguardando aprovação" e só o administrador altera.
 - A OS só fica **Finalizada** quando o administrador toca em **✍️ Assinar e finalizar OS** e assina. A assinatura e a data saem no PDF.
 - A regra vale no banco (Supabase), não só na tela: rode uma vez `supabase/permissoes-v2.4.sql` no SQL Editor do Supabase. Se um aparelho tentar gravar algo sem permissão, a alteração é descartada e o registro volta ao que está na nuvem.
+
+## Almoxarifado (v2.5)
+
+- Aba **📦 Almoxarifado**: itens com código (ALM-0001…), descrição, unidade, local/prateleira, estoque mínimo, aplicação, código do fabricante e foto. Saldo calculado pelas compras e saídas; aviso de itens abaixo do mínimo.
+- **🛒 Lançar compra:** fornecedor, NF, itens, quantidade e valor (valores protegidos pelo PIN). Item digitado que não existe vira item novo automaticamente.
+- **📤 Registrar saída:** quem retirou e para qual equipamento — a saída aparece também no histórico do equipamento.
+- **🏷️ Etiquetas Zebra ZD220 (100 × 150 mm):** QR code + código de barras Code 128 + código e descrição. PDF (uma etiqueta por página) ou arquivo ZPL para enviar direto à impressora.
+- A busca aceita leitor de código de barras/QR: ler o código e apertar Enter abre o item.
+- Só o administrador lança compras e saídas (regra do banco em `supabase/permissoes-v2.4.sql`).
+- QR code gerado por `lib/qrcode.js` (Kazuhiko Arase, licença MIT).
