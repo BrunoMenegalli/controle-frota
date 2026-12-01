@@ -442,6 +442,26 @@ async function renderDocumentos(){
   ligarChips(main, renderDocumentos);
   $('#bCsv').onclick=()=>exportarCSV(regs);
 }
+async function abrirAnexo(m, d){
+  toast('Abrindo anexo…');
+  const blob=await resolveBlob(d.anexo);
+  if(!blob || typeof blob==='string'){ toast('Não foi possível abrir o anexo (sem internet?)'); return; }
+  const tipo=d.anexoTipo||blob.type||'application/pdf';
+  const ext=tipo.includes('pdf')?'pdf':tipo.includes('png')?'png':'jpg';
+  const nome=(d.anexoNome&&/\.[a-z0-9]{2,4}$/i.test(d.anexoNome))?d.anexoNome:`${d.nome}-${m.nome}`.replace(/[^\w-]+/g,'-')+'.'+ext;
+  const file=new File([blob],nome,{type:tipo}); const url=URL.createObjectURL(file);
+  const body=abrir(d.nome+' — '+m.nome, `
+    ${tipo.includes('pdf')?`<p class="note">📄 ${esc(nome)}</p>`:`<img src="${url}" alt="" style="width:100%;border-radius:8px">`}
+    <div class="stack">
+      <a class="btn pri" href="${url}" target="_blank" rel="noopener">👁️ Abrir</a>
+      <button class="btn ghost" id="bAnxShare">📤 Compartilhar / exportar</button>
+      <a class="btn ghost" href="${url}" download="${esc(nome)}">⬇️ Baixar arquivo</a>
+    </div>`);
+  $('#bAnxShare',body).onclick=async()=>{
+    try{ if(navigator.canShare && navigator.canShare({files:[file]})){ await navigator.share({files:[file], title:d.nome+' — '+m.nome}); return; } }catch(e){ if(e.name==='AbortError') return; }
+    const a=document.createElement('a'); a.href=url; a.download=nome; document.body.appendChild(a); a.click(); a.remove();
+  };
+}
 function exportarCSV(regs){
   const q=(v)=>`"${String(v??'').replace(/"/g,'""')}"`;
   const rows=[['Proprietário','Equipamento','Situação','Categoria','Placa','Renavam','Chassi/Série','Item','Vencimento','Próx. leitura','Status','Detalhe']];
@@ -508,11 +528,12 @@ async function renderMaquina(m){
               :`<div><dt>Nº de série</dt><dd>${esc(m.serie||'—')}</dd></div>`}
       </dl>
       <h3 class="sec">${isFab(m)?'Manutenções programadas':'Documentos e vencimentos'}</h3>
-      <div class="docs">${docs.length?docs.map(({d,s})=>`<div class="doc ${s.st}"><div><b>${esc(d.nome)}</b><small>${esc(s.det)}</small></div>${pill(s)}</div>`).join(''):`<div class="empty">Nenhum item. Toque em ✎ para adicionar.</div>`}</div>
+      <div class="docs">${docs.length?docs.map(({d,s})=>`<div class="doc ${s.st}"><div><b>${esc(d.nome)}</b><small>${esc(s.det)}</small>${d.anexo?`<button type="button" class="chip mt8" data-anexo="${esc(d.id)}">📎 ${esc(d.anexoNome||'Ver anexo')}</button>`:''}</div>${pill(s)}</div>`).join(''):`<div class="empty">Nenhum item. Toque em ✎ para adicionar.</div>`}</div>
       <h3 class="sec">Histórico ${nOS?`· ${nOS} OS`:''}${nRec?` · ${nRec} recibo${nRec>1?'s':''}`:''}</h3>
       <div class="list" id="hist">${regs.length?regs.map(r=>itemRev(m,r)).join(''):`<div class="empty">Nenhum registro ainda.<br>Toque em <b>Nova Ordem de Serviço</b> para começar.</div>`}</div>
       ${m.credito?`<p class="credit-line">Foto: ${esc(m.credito.autor)} — ${esc(m.credito.licenca)}${m.credito.obs?' · '+esc(m.credito.obs):''}</p>`:''}
     </div>`;
+  main.querySelectorAll('[data-anexo]').forEach(b=>b.onclick=()=>{ const d=(m.docs||[]).find(x=>x.id===b.dataset.anexo); if(d) abrirAnexo(m,d); });
   $('#bOS').onclick=()=>formOS(m);
   if(podeLancar()){ $('#bNova').onclick=()=>formRevisao(m); $('#bRecibo').onclick=()=>formRecibo(m); $('#bEditM').onclick=()=>formMaquina(m); $('#bEdD').onclick=()=>formMaquina(m); }
   main.querySelectorAll('.item').forEach(b=>b.onclick=async()=>{ const r=await getOne('revisoes',b.dataset.id); if(r && r.tipo==='os') detalheOS(m,r); else if(r && r.tipo==='recibo') detalheRecibo(m,r); else if(r && r.tipo==='saida') detalheMov(r); else detalhe(m,r); });
@@ -1275,13 +1296,18 @@ function formMaquina(m, preset){
       <div class="de-row"><label><small>Vence em</small><input class="in" type="date" data-k="vence" value="${esc(d.vence||'')}"></label>
       <label><small>Próx. leitura</small><input class="in" data-k="prox" inputmode="decimal" placeholder="h / km" value="${esc(fmtNum(d.prox))}"></label>
       <label><small>Status</small><select class="in" data-k="override"><option value="">Automático</option><option value="ok" ${d.override==='ok'?'selected':''}>Em dia</option><option value="vencido" ${d.override==='vencido'?'selected':''}>Vencido</option><option value="na" ${d.override==='na'?'selected':''}>Não possui</option></select></label></div>
-      <input class="in sm mt8" data-k="obs" placeholder="Observação (nº, órgão, situação…)" value="${esc(d.obs||'')}"></div>`).join('') || `<p class="note">Nenhum item.</p>`;
+      <input class="in sm mt8" data-k="obs" placeholder="Observação (nº, órgão, situação…)" value="${esc(d.obs||'')}">
+      <div class="de-anexo mt8">${d.anexo?`<span class="chip">📎 ${esc(d.anexoNome||'anexo')}</span> <button type="button" class="chip" data-rmanexo>✕ tirar anexo</button>`:`<label class="chip">📎 Anexar PDF ou foto<input type="file" accept="application/pdf,image/*" data-anexoin hidden></label>`}</div></div>`).join('') || `<p class="note">Nenhum item.</p>`;
     const faltam=nomesPadrao({categoria:f.categoria.value, nome:f.nome.value, tipo:f.tipo.value}).filter(n=>!docs.some(d=>d.nome.trim().toLowerCase()===n.toLowerCase()));
     $('#docSug',body).innerHTML = faltam.length ? `<small class="sug-t">Itens padrão que faltam:</small>`+faltam.map(n=>`<button type="button" class="chip" data-sug="${esc(n)}">＋ ${esc(n)}</button>`).join('') : '';
     $('#docSug',body).querySelectorAll('[data-sug]').forEach(b=>b.onclick=()=>{ docs.push({id:uid(),nome:b.dataset.sug,vence:'',prox:null,override:'',obs:''}); renderDocs(); });
     $('#docEd',body).querySelectorAll('.doc-ed').forEach(el=>{ const i=+el.dataset.i;
       el.querySelectorAll('[data-k]').forEach(inp=>inp.oninput=inp.onchange=()=>{ const k=inp.dataset.k; docs[i][k]= k==='prox'?parseBR(inp.value):inp.value; });
-      el.querySelector('.pc-rm').onclick=()=>{ docs.splice(i,1); renderDocs(); }; });
+      el.querySelector('.pc-rm').onclick=()=>{ docs.splice(i,1); renderDocs(); };
+      const ai=el.querySelector('[data-anexoin]'); if(ai) ai.onchange=()=>{ const fl=ai.files&&ai.files[0]; if(!fl) return;
+        if(fl.size>10*1024*1024){ toast('Arquivo maior que 10 MB'); return; }
+        docs[i].anexo=fl; docs[i].anexoNome=fl.name; docs[i].anexoTipo=fl.type||'application/pdf'; renderDocs(); };
+      const ar=el.querySelector('[data-rmanexo]'); if(ar) ar.onclick=()=>{ if(!confirm('Tirar o anexo deste item?')) return; docs[i].anexo=null; docs[i].anexoNome=''; docs[i].anexoTipo=''; renderDocs(); }; });
   }
   renderDocs();
   $('#docAdd',body).onclick=()=>{ docs.push({id:uid(),nome:'',vence:'',prox:null,override:'',obs:''}); renderDocs(); const l=$('#docEd',body).querySelectorAll('.doc-ed'); l[l.length-1]?.querySelector('input')?.focus(); };
@@ -1663,7 +1689,7 @@ async function exportar(){
   const enc=async b=>{ const r=await resolveBlob(b); return (r && typeof r!=='string') ? await blobToDataURL(r) : r; };
   const encR=async r=>{ const o={...r, fotosMaquina:await Promise.all((r.fotosMaquina||[]).map(enc))}; for(const k of BLOB_FIELDS) o[k]=await enc(r[k]); return o; };
   const data={app:'controle-frota', versao:2, exportadoEm:new Date().toISOString(), osSeq:(await getOne('meta','osSeq'))?.v||0,
-    maquinas: await Promise.all(maqs.map(async m=>({...m, foto:await enc(m.foto)}))),
+    maquinas: await Promise.all(maqs.map(async m=>({...m, foto:await enc(m.foto), docs:await Promise.all((m.docs||[]).map(async d=>d.anexo?{...d, anexo:await enc(d.anexo)}:d))}))),
     revisoes: await Promise.all(revs.map(encR))};
   const name=`bm-sistemas-frota-${hoje()}.json`;
   const blob=new Blob([JSON.stringify(data)],{type:'application/json'});
@@ -1683,7 +1709,7 @@ async function importar(file){
   if(!confirm(`Importar ${data.maquinas?.length||0} equipamentos e ${data.revisoes?.length||0} registros (OS/revisões/recibos)?\nRegistros com o mesmo ID serão substituídos; os demais são mantidos.`)) return;
   toast('Importando…',8000);
   const dec=async v=> (typeof v==='string' && v.startsWith('data:')) ? await dataURLToBlob(v) : v;
-  for(const m of data.maquinas||[]) await saveRecord('maquinas',{...m, foto:await dec(m.foto)});
+  for(const m of data.maquinas||[]) await saveRecord('maquinas',{...m, foto:await dec(m.foto), docs:await Promise.all((m.docs||[]).map(async d=>d.anexo?{...d, anexo:await dec(d.anexo)}:d))});
   let maxOS=(await getOne('meta','osSeq'))?.v||0;
   for(const r of data.revisoes||[]){ const o={...r, fotosMaquina:await Promise.all((r.fotosMaquina||[]).map(dec))}; for(const k of BLOB_FIELDS) o[k]=await dec(r[k]); await saveRecord('revisoes',o); if(o.tipo==='os') maxOS=Math.max(maxOS,o.numero||0); }
   await put('meta',{k:'osSeq',v:Math.max(maxOS,data.osSeq||0)});

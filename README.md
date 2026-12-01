@@ -54,6 +54,11 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 - **Assistente:** lança e corrige equipamentos, documentos, revisões, OS, recibos, compras e saídas. Não vê custos, não finaliza OS, não altera OS finalizada e não exclui nada.
 - Regras no banco em `supabase/papel-assistente.sql` (já aplicado). Em **Gerenciar acessos** dá para liberar como Membro ou Assistente.
 
+## v2.9.0 — Anexos nos documentos
+- Cada item de documento (CRLV, seguro, tacógrafo…) aceita **PDF ou foto** (até 10 MB): ✎ › 📎 Anexar.
+- No equipamento, o item mostra 📎 com **Abrir / Compartilhar-exportar / Baixar**.
+- Anexos vão para o armazenamento privado (`doc/<equipamento>/…`) e entram no backup exportado.
+
 ## v2.8.0 — Acesso por link ou QR code
 - Gerenciar acessos › **📲 Link / QR de acesso**: gera um link pessoal (vale 3 dias, uso único) e mostra o QR code na tela.
 - A pessoa aponta a câmera (ou toca no link do WhatsApp), toca em **Entrar** e já cria a própria senha — sem digitar e-mail nem senha provisória.

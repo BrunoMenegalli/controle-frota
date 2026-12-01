@@ -112,6 +112,18 @@ window.Cloud = (() => {
         out.foto = await uploadBlob(out.foto, `maq/${out.id}-${stamp}.${ext}`);
         changed = true;
       }
+      if (Array.isArray(out.docs) && out.docs.some((d) => d && d.anexo && typeof d.anexo !== 'string')) {
+        const arr = [];
+        for (const d of out.docs) {
+          if (d && d.anexo && typeof d.anexo !== 'string') {
+            const t = d.anexo.type || d.anexoTipo || 'application/pdf';
+            const ext = t.includes('pdf') ? 'pdf' : t.includes('png') ? 'png' : t.includes('webp') ? 'webp' : 'jpg';
+            arr.push({ ...d, anexoTipo: t, anexo: await uploadBlob(d.anexo, `doc/${out.id}/${d.id}-${stamp}.${ext}`) });
+          } else arr.push(d);
+        }
+        out.docs = arr;
+        changed = true;
+      }
     } else if (store === 'revisoes') {
       if (out.fotoMedidor && typeof out.fotoMedidor !== 'string') {
         out.fotoMedidor = await uploadBlob(out.fotoMedidor, `rev/${out.id}/med-${stamp}.jpg`);
