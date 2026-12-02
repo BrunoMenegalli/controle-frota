@@ -54,6 +54,14 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 - **Assistente:** lança e corrige equipamentos, documentos, revisões, OS, recibos, compras e saídas. Não vê custos, não finaliza OS, não altera OS finalizada e não exclui nada.
 - Regras no banco em `supabase/papel-assistente.sql` (já aplicado). Em **Gerenciar acessos** dá para liberar como Membro ou Assistente.
 
+## v3.9.0 — PDF da OS em uma página, fundo branco para impressão e mecânico confirmado com PIN
+
+- **OS em uma página**: o PDF foi reorganizado para caber em uma folha A4. Os dados do equipamento e da OS ficam juntos ao lado da foto, o checklist vai em duas colunas, os totais em uma linha, o serviço executado e as observações lado a lado, e as três assinaturas (mecânico, responsável e administrador) na mesma linha. Quando a OS é grande o texto diminui sozinho; só passa para a segunda página se nem assim couber (muitas fotos ou muitas peças).
+- **Fundo branco para impressão**: na janela do PDF apareceram dois botões, **🖨️ Fundo branco (impressão)** e **🎨 Colorido**. O fundo branco sai sem faixa nem áreas pintadas, com texto preto e linhas finas. O app lembra a última escolha em cada aparelho. Vale para a OS e para o recibo.
+- A observação de um item do checklist continua saindo: em OS com mais de 8 itens ela vai numa linha logo abaixo do checklist.
+- Assinaturas e carimbo saem mais nítidos, sem o fundo acinzentado.
+- **Mecânico confirmado com o PIN do administrador**: ao finalizar a OS com PIN, a caixa **Confirmar também o mecânico** põe no campo do mecânico o carimbo **"Confirmado pelo administrador"**, com o nome do mecânico, quem confirmou, data, hora e código. Em OS já finalizada, o botão **🔐 Confirmar mecânico com PIN** faz o mesmo. O carimbo não é a assinatura do mecânico: ele diz quem confirmou. Se o mecânico assinar à mão depois, ou se o nome dele mudar na OS, o carimbo sai.
+
 ## v3.8.5 — Gerar / atualizar CRLV
 
 - No item **Licenciamento / CRLV** de cada veículo apareceu o botão **🔄 Gerar / atualizar CRLV**. Ele abre uma janela com a **placa** e o **Renavam** prontos para copiar e os links oficiais do **Portal de Serviços da Senatran** (gov.br): *Meus Veículos* e *Baixar CRLV*. Vale para veículo de qualquer estado; o login é o gov.br do proprietário.

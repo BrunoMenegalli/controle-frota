@@ -1,6 +1,6 @@
 'use strict';
 /* BM Sistemas — Controle de Frota — PWA offline. Dados ficam no aparelho (IndexedDB). */
-const APP_VERSION = '3.8.5';
+const APP_VERSION = '3.9.0';
 const MAX_PX = 1280, JPEG_Q = 0.8;
 
 /* Categorias: definem campos (série x chassi/placa), itens de vencimento e checklist da OS */
@@ -914,6 +914,7 @@ async function formOS(m, r){
 
       <h3 class="sec">Assinaturas</h3>
       <label class="f" style="margin-bottom:6px"><span>Assinatura do mecânico</span></label>
+      ${r.assinaturaMecTipo==='adm-pin'?`<div class="block"><img ${imgAttr(r.assinaturaMec)} alt="" style="width:100%;max-width:340px;display:block"><small class="mt8">Mecânico confirmado pelo administrador (PIN). Se ele assinar abaixo, a assinatura dele fica no lugar do carimbo.</small></div>`:''}
       <div class="sigwrap" id="sigMec"></div>
       <label class="f mt8"><span>Responsável / cliente</span><input class="in" name="responsavel" placeholder="Nome de quem recebe o equipamento" value="${esc(r.responsavel||'')}"></label>
       <div class="sigwrap" id="sigResp"></div>
@@ -922,7 +923,8 @@ async function formOS(m, r){
   fillMecanicos($('#dlMec2',body));
   const pMed = photoPicker($('#pMed',body),{multi:false, initial:r.fotoMedidor?[r.fotoMedidor]:[], label:'Câmera'});
   const pMaq = photoPicker($('#pMaq',body),{multi:true, initial:r.fotosMaquina||[], label:'Câmera'});
-  const sMec = sigPad($('#sigMec',body), r.assinaturaMec);
+  const temCarimboMec = r.assinaturaMecTipo==='adm-pin';
+  const sMec = sigPad($('#sigMec',body), temCarimboMec ? null : r.assinaturaMec);
   const sResp = sigPad($('#sigResp',body), r.assinaturaResp);
   const f=$('#fOS',body);
   if($('#bCadOS',body)) $('#bCadOS',body).onclick=()=>formDesbloquearValores(null, ()=>formOS(m, ed?r:undefined));
@@ -967,7 +969,11 @@ async function formOS(m, r){
   f.onsubmit=async(e)=>{
     e.preventDefault();
     if(!f.mecanico.value.trim()){ toast('Preencha o nome do mecânico'); f.mecanico.focus(); f.mecanico.scrollIntoView({block:'center'}); return; }
-    if(sMec.vazio() && !confirm('A OS está sem a assinatura do mecânico. Salvar mesmo assim?')) return;
+    // carimbo "confirmado pelo administrador": continua valendo só se ninguém assinou à mão e o nome do mecânico não mudou
+    const mecNome=f.mecanico.value.trim();
+    const carimboFica = temCarimboMec && sMec.vazio() && mecNome===(r.mecanico||'').trim();
+    if(temCarimboMec && sMec.vazio() && !carimboFica && !confirm('O nome do mecânico mudou. A confirmação com PIN será removida desta OS. Continuar?')) return;
+    if(sMec.vazio() && !temCarimboMec && !confirm('A OS está sem a assinatura do mecânico. Salvar mesmo assim?')) return;
     if(!docsCampoOk(f)) return;
     const pend=check.filter(c=>!c.st).length;
     if(pend && !confirm(`${pend} itens do checklist estão sem marcação. Salvar mesmo assim?`)) return;
@@ -980,8 +986,9 @@ async function formOS(m, r){
       checklist:check, pecas:pecas.filter(p=>p.desc||p.unit), maoObra:mo, totalPecas:tp, custo:tp+mo,
       trocado:pecas.map(p=>p.desc).filter(Boolean).join('\n'),
       fotoMedidor:pMed.get()[0]||null, fotosMaquina:pMaq.get(),
-      assinaturaMec:await sMec.get(), assinaturaResp:await sResp.get(),
+      assinaturaMec: carimboFica ? r.assinaturaMec : await sMec.get(), assinaturaResp:await sResp.get(),
       criadoEm:r.criadoEm||Date.now(), atualizadoEm:Date.now()};
+    if(temCarimboMec && !carimboFica) for(const k of ['assinaturaMecTipo','assinaturaMecCodigo','assinaturaMecEm','assinaturaMecPor']) delete obj[k];
     try{ await saveRecord('revisoes',obj); if(!ed){ await put('meta',{k:'osSeq',v:numero}); if(window.Cloud) await Cloud.enqueue('meta','osSeq','put',Date.now()); } await anexarAoRegistro(m,obj,f); }catch(err){ alert('Erro ao salvar: '+err); return; }
     toast(ed?`OS ${pad4(numero)} atualizada ✔`:(souAdmin()?`OS ${pad4(numero)} salva ✔`:`OS ${pad4(numero)} enviada para aprovação ✔`),3500);
     await refresh(); detalheOS(m,obj);
@@ -1013,10 +1020,11 @@ function detalheOS(m,r){
     ${r.temNotas || (r.notasFiscais && r.notasFiscais.length)? (valoresLiberados() && r.notasFiscais && r.notasFiscais.length
       ? `<div class="gallery">${r.notasFiscais.map((b,i)=>`<figure><img ${imgAttr(b)} alt="NF ${i+1}"><figcaption>Nota fiscal ${i+1}</figcaption></figure>`).join('')}</div>`
       : `<div class="nf-lock">🔒 Nota fiscal (documento protegido — só com PIN do administrador)</div>`) : ''}
-    <div class="sigs">${[[r.assinaturaMec,'Mecânico',r.mecanico],[r.assinaturaResp,'Responsável / cliente',r.responsavel],[r.assinaturaAdm,r.assinaturaTipo==='pin'?'Administrador · assinado digitalmente (PIN)':'Administrador (aprovação)',r.aprovadoEm?((r.assinadoNome?r.assinadoNome+' · ':'')+dtBR(r.aprovadoEm)):'pendente']].map(([b,t,n])=>`<div>${b?`<img ${imgAttr(b)} alt="">`:'<div class="nosig">sem assinatura</div>'}<span>${esc(n||'—')}</span><small>${t}</small></div>`).join('')}</div>
+    <div class="sigs">${[[r.assinaturaMec,r.assinaturaMecTipo==='adm-pin'?'Mecânico · confirmado pelo administrador (PIN)':'Mecânico',r.mecanico],[r.assinaturaResp,'Responsável / cliente',r.responsavel],[r.assinaturaAdm,r.assinaturaTipo==='pin'?'Administrador · assinado digitalmente (PIN)':'Administrador (aprovação)',r.aprovadoEm?((r.assinadoNome?r.assinadoNome+' · ':'')+dtBR(r.aprovadoEm)):'pendente']].map(([b,t,n])=>`<div>${b?`<img ${imgAttr(b)} alt="">`:'<div class="nosig">sem assinatura</div>'}<span>${esc(n||'—')}</span><small>${t}</small></div>`).join('')}</div>
     <div class="stack">
       ${souAdmin() && !r.aprovadoEm?`<button class="btn pri" id="bAprovar">✍️ Assinar e finalizar OS</button>`:''}
       <button class="btn ${souAdmin()&&!r.aprovadoEm?'ghost':'pri'}" id="bPDF">📄 Gerar PDF</button>
+      ${podeConfirmarMecanico(r) && r.aprovadoEm?`<button class="btn ghost" id="bConfMec">🔐 Confirmar mecânico com PIN</button>`:''}
       <button class="btn dark" id="bShare">📤 Compartilhar resumo</button>
       <button class="btn ghost" id="bRecOS">🧾 Gerar recibo de pagamento desta OS</button>
       <button class="btn ghost" id="bDocsOS">📁 Documentos desta OS (garantia e comprovantes)</button>
@@ -1026,6 +1034,7 @@ function detalheOS(m,r){
   $('#bPDF',body).onclick=()=>pdfOS(m,r);
   if($('#bDocsOS',body)) $('#bDocsOS',body).onclick=()=>listaArquivos(m, r);
   if($('#bAprovar',body)) $('#bAprovar',body).onclick=()=>formAprovarOS(m,r);
+  if($('#bConfMec',body)) $('#bConfMec',body).onclick=()=>formConfirmarMecanico(m,r);
   if(!podeLancar()){ body.querySelector('#bRecOS')?.remove(); body.querySelector('#bEdit')?.closest('.btn-row')?.remove(); }
   else if(!souAdmin()){ body.querySelector('#bDel')?.remove(); if(r.aprovadoEm) body.querySelector('#bEdit')?.remove(); }
   if(podeLancar()) $('#bRecOS',body).onclick=()=>formRecibo(m, null, {osRef:r.numero, recebedor:r.mecanico||'', referente:`Serviço da OS ${pad4(r.numero)} — ${m.nome}`+(r.servicoExecutado?`: ${r.servicoExecutado}`:''), valor: valoresLiberados()?Number(r.custo)||null:null});
@@ -1051,6 +1060,55 @@ async function carimboDigital(nome, email, quando, ref){
   const blob=await new Promise(r=>cv.toBlob(r,'image/png'));
   return {blob, codigo};
 }
+/* ---------- Mecânico confirmado pelo administrador (PIN do administrador) ----------
+ * Não é a assinatura do mecânico: o administrador confirma, com o próprio PIN, quem foi o mecânico da OS.
+ * Por isso o carimbo diz "Confirmado pelo administrador" e traz o nome de quem confirmou.
+ * Usa o campo assinaturaMec (já sincroniza com a nuvem) + assinaturaMecTipo:'adm-pin', Codigo, Em e Por. */
+const podeConfirmarMecanico = (r)=> souAdmin() && !!(window.Cloud&&Cloud.isEnabled&&Cloud.isEnabled()) && !!(r.mecanico||'').trim() && r.assinaturaMecTipo!=='adm-pin';
+async function carimboMecanico(mecanico, admNome, email, quando, ref){
+  const dado=`${ref}|mec|${mecanico}|${email}|${quando}`;
+  let codigo='';
+  try{ const h=await crypto.subtle.digest('SHA-256', new TextEncoder().encode(dado)); codigo=Array.from(new Uint8Array(h)).slice(0,4).map(b=>b.toString(16).padStart(2,'0')).join('').toUpperCase(); }
+  catch(_){ codigo=Math.random().toString(16).slice(2,10).toUpperCase(); }
+  codigo=codigo.slice(0,4)+'-'+codigo.slice(4,8);
+  const W=900,H=300, cv=document.createElement('canvas'); cv.width=W; cv.height=H; const c=cv.getContext('2d');
+  const caber=(t,px,peso)=>{ do{ c.font=`${peso} ${px}px Helvetica, Arial, sans-serif`; if(c.measureText(t).width<=W-72) break; px-=2; }while(px>16); };
+  c.fillStyle='#fff'; c.fillRect(0,0,W,H);
+  c.strokeStyle='#14284b'; c.lineWidth=6; c.strokeRect(8,8,W-16,H-16);
+  c.fillStyle='#14284b'; caber('✔ CONFIRMADO PELO ADMINISTRADOR',34,'bold'); c.fillText('✔ CONFIRMADO PELO ADMINISTRADOR', 36, 66);
+  c.fillStyle='#000'; caber('Mecânico: '+mecanico,52,'bold'); c.fillText('Mecânico: '+mecanico, 36, 146);
+  c.fillStyle='#333'; const l3=`Confirmado com PIN por ${admNome} · BM Sistemas`; caber(l3,26,''); c.fillText(l3, 36, 200);
+  c.font='26px Helvetica, Arial, sans-serif'; c.fillText(`${dtBR(quando)} · código ${codigo}`, 36, 244);
+  c.fillStyle='#f2b705'; c.fillRect(36, 262, 240, 8);
+  const blob=await new Promise(r=>cv.toBlob(r,'image/png'));
+  return {blob, codigo};
+}
+async function camposMecanicoConfirmado(r, admNome, quando){
+  quando=quando||agoraLocal(); const email=(window.Cloud&&Cloud.getUser&&Cloud.getUser()?.email)||'';
+  const {blob,codigo}=await carimboMecanico((r.mecanico||'').trim(), admNome, email, quando, r.id);
+  return {assinaturaMec:blob, assinaturaMecTipo:'adm-pin', assinaturaMecCodigo:codigo, assinaturaMecEm:quando, assinaturaMecPor:admNome};
+}
+async function formConfirmarMecanico(m, rv){
+  const r = await getOne('revisoes', rv.id) || rv;
+  if(!podeConfirmarMecanico(r)) return;
+  const nome=(window.Cloud&&Cloud.nomeUsuario&&Cloud.nomeUsuario())||'Administrador';
+  const desenhada=!!r.assinaturaMec;
+  const body=abrir(`Confirmar mecânico — OS ${pad4(r.numero)}`, `
+    <div class="block"><small>${esc(m.nome)}</small><b>OS ${pad4(r.numero)}</b> · mecânico <b>${esc(r.mecanico)}</b></div>
+    <p class="note">Com o seu PIN, você confirma que <b>${esc(r.mecanico)}</b> foi o mecânico desta OS. No campo dele sai o carimbo <b>"Confirmado pelo administrador"</b>, com o seu nome, data, hora e código. Não é a assinatura do mecânico.</p>
+    ${desenhada?`<p class="note">⚠️ Esta OS já tem uma assinatura desenhada no campo do mecânico. O carimbo fica no lugar dela.</p>`:''}
+    <input class="in" id="cmPin" type="password" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="Seu PIN">
+    <div class="stack mt8"><button class="btn pri" id="cmOk">🔐 Confirmar mecânico com PIN</button><button class="btn ghost" id="cmVoltar">Voltar</button></div>`);
+  $('#cmVoltar',body).onclick=()=>detalheOS(m,r);
+  $('#cmOk',body).onclick=async e=>{
+    const pin=$('#cmPin',body).value.trim(); if(!/^\d{4,6}$/.test(pin)){ toast('Digite o PIN (4 a 6 dígitos)'); return; }
+    const b=e.target; b.disabled=true; b.textContent='Conferindo PIN…';
+    try{ await Cloud.unlockValores(pin); }catch(err){ b.disabled=false; b.textContent='🔐 Confirmar mecânico com PIN'; toast(err.message||String(err)); return; }
+    const obj={...r, ...(await camposMecanicoConfirmado(r, nome))};
+    try{ await saveRecord('revisoes',obj); }catch(err){ alert('Erro ao salvar: '+err); return; }
+    toast('Mecânico confirmado ✔'); await refresh(); detalheOS(m,obj);
+  };
+}
 async function formAprovarOS(m, rv){
   if(!souAdmin()) return;
   const r = await getOne('revisoes', rv.id) || rv;
@@ -1060,7 +1118,7 @@ async function formAprovarOS(m, rv){
     <div class="block"><small>${esc(m.nome)}</small><b>OS ${pad4(r.numero)}</b> · ${esc(r.mecanico||'—')}<br>${esc(r.servicoExecutado||r.servicoSolicitado||'')}</div>
     <p class="note">Ao assinar, a OS fica <b>finalizada</b>. Só o administrador pode alterá-la depois.</p>
     <label class="f"><span>Saída do equipamento</span><input class="in" type="datetime-local" id="apSaida" value="${esc(r.saida||agoraLocal())}"></label>
-    ${cloudOn?`<div class="block"><b>🔐 Assinar com PIN</b><br><small>Sai na OS como <b>${esc(nome)}</b> — "Assinado digitalmente", com data, hora e código.</small>
+    ${cloudOn?`<div class="block"><b>🔐 Assinar com PIN</b><br><small>Sai na OS como <b>${esc(nome)}</b> — "Assinado digitalmente", com data, hora e código.</small>${podeConfirmarMecanico(r)?`<label class="chk" style="white-space:normal;margin:10px 0 0"><input type="checkbox" id="apMec"${r.assinaturaMec?'':' checked'} style="flex:none"><span>Confirmar também o mecânico <b>${esc(r.mecanico)}</b> com este PIN (carimbo "Confirmado pelo administrador"${r.assinaturaMec?', no lugar da assinatura desenhada':''})</span></label>`:''}
       <input class="in mt8" id="apPin" type="password" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="Seu PIN">
       <button class="btn pri mt8" id="apPinOk">🔐 Assinar com PIN e finalizar</button></div>
     <p class="note" style="text-align:center">— ou —</p>`:''}
@@ -1080,7 +1138,9 @@ async function formAprovarOS(m, rv){
     try{ await Cloud.unlockValores(pin); }catch(err){ b.disabled=false; b.textContent='🔐 Assinar com PIN e finalizar'; toast(err.message||String(err)); return; }
     const quando=agoraLocal(); const email=(Cloud.getUser&&Cloud.getUser()?.email)||'';
     const {blob,codigo}=await carimboDigital(nome, email, quando, r.id);
-    await finalizar({quando, campos:{assinaturaAdm:blob, assinaturaTipo:'pin', assinadoNome:nome, assinaturaCodigo:codigo}});
+    const campos={assinaturaAdm:blob, assinaturaTipo:'pin', assinadoNome:nome, assinaturaCodigo:codigo};
+    if($('#apMec',body)?.checked) Object.assign(campos, await camposMecanicoConfirmado(r, nome, quando));
+    await finalizar({quando, campos});
   };
   $('#apOk',body).onclick=async()=>{
     if(sAdm.vazio()){ toast('Assine para finalizar'); return; }
@@ -1130,140 +1190,224 @@ async function imgData(src, maxPx=1100, fmt='image/jpeg'){
 const pdfTxt = (s)=> String(s??'').replace(/[—–]/g,'-').replace(/[•·]/g,'-').replace(/[“”]/g,'"').replace(/[‘’]/g,"'").replace(/[^\x00-\xFF\n]/g,'');
 function brlPDF(n){ return valoresVisiveis() ? pdfTxt(brl(n)).replace(/\u00a0/g,' ') : 'R$ ****'; }
 
-async function montarPDF(m, r){
+/* Estilo do PDF: 'cor' (tela, WhatsApp) ou 'branco' (impressão: fundo branco, sem áreas pintadas).
+ * A escolha fica guardada no aparelho e vale para a OS e para o recibo. */
+function pdfEstilo(){ try{ return localStorage.getItem('frota.pdfEstilo')==='branco' ? 'branco' : 'cor'; }catch(_){ return 'cor'; } }
+function setPdfEstilo(v){ try{ localStorage.setItem('frota.pdfEstilo', v==='branco'?'branco':'cor'); }catch(_){} }
+function pdfPaleta(estilo){
+  const br = estilo==='branco', LIN = br ? [110,110,110] : [209,213,219];
+  return { br, LIN,
+    NAVY: br ? [0,0,0] : [15,27,45], AMB:[245,179,1],
+    GR:  br ? [70,70,70] : [107,114,128],          // texto secundário
+    TXT: br ? [0,0,0] : [17,24,39],
+    ROT: br ? [255,255,255] : [243,244,246],        // fundo das células de rótulo
+    CAB: br ? {fillColor:[255,255,255], textColor:[0,0,0], fontStyle:'bold'} : {fillColor:[15,27,45], textColor:255, fontStyle:'bold'},
+    PE:  br ? {fillColor:[255,255,255], textColor:[0,0,0], fontStyle:'bold'} : {fillColor:[254,243,199], textColor:[17,24,39], fontStyle:'bold'},
+    VERDE: br ? [0,0,0] : [22,163,74], VERM: br ? [0,0,0] : [220,38,38], NOKBG: br ? null : [254,242,242] };
+}
+function pdfEstiloHTML(estilo){
+  return `<div class="chips" id="pEst">${[['branco','🖨️ Fundo branco (impressão)'],['cor','🎨 Colorido']].map(([v,t])=>`<button type="button" class="chip" data-e="${v}" aria-pressed="${estilo===v}">${t}</button>`).join('')}</div>`;
+}
+function pdfEstiloLigar(body, refazer){
+  body.querySelectorAll('#pEst .chip').forEach(b=>b.onclick=()=>{ if(b.getAttribute('aria-pressed')==='true') return; setPdfEstilo(b.dataset.e); refazer(); });
+}
+/* Cabeçalho comum (OS e recibo). Devolve o y onde o conteúdo começa.
+ * Colorido: faixa azul com a logo. Fundo branco: monograma em contorno, texto preto e um fio embaixo. */
+function pdfCabecalho(doc, P, k, o){
+  const W=210, M=o.M, t=Object.assign({hb:20, logo:14, f1:15, f2:8.5, f3:10.5, f4:18}, o.t||{});
+  const s=t.logo*k;
+  if(P.br){
+    const x=M, y0=7;
+    doc.setDrawColor(0,0,0); doc.setLineWidth(0.5); doc.roundedRect(x,y0,s,s,s*0.2,s*0.2,'S');
+    doc.setTextColor(0,0,0); doc.setFont('helvetica','bold'); doc.setFontSize(s*1.07); doc.text('BM',x+s/2,y0+s*0.6,{align:'center'});
+    doc.setLineWidth(s*0.045); doc.line(x+s*0.24,y0+s*0.7,x+s*0.76,y0+s*0.7);
+    doc.setFontSize(t.f1*k); doc.text('BM Sistemas',x+s+4,y0+s*0.5);
+    doc.setFont('helvetica','normal'); doc.setFontSize(t.f2*k); doc.setTextColor(...P.GR); doc.text(pdfTxt(o.sub),x+s+4,y0+s*0.86);
+    doc.setTextColor(0,0,0); doc.setFont('helvetica','bold'); doc.setFontSize(t.f3*k); doc.text(pdfTxt(o.titulo),W-M,y0+s*0.36,{align:'right'});
+    doc.setFontSize(t.f4*k); doc.text('Nº '+pad4(o.numero),W-M,y0+s*0.97,{align:'right'});
+    const yl=y0+s+2.2; doc.setLineWidth(0.5); doc.line(M,yl,W-M,yl);
+    return yl+3.8;
+  }
+  const hb=t.hb*k, fio=hb*0.06;
+  doc.setFillColor(...P.NAVY); doc.rect(0,0,W,hb,'F'); doc.setFillColor(...P.AMB); doc.rect(0,hb,W,fio,'F');
+  if(o.logo) doc.addImage(o.logo.data,'PNG',M,(hb-s)/2,s,s,undefined,'FAST');
+  doc.setTextColor(255,255,255); doc.setFont('helvetica','bold'); doc.setFontSize(t.f1*k); doc.text('BM Sistemas',M+s+4,hb*0.48);
+  doc.setFont('helvetica','normal'); doc.setFontSize(t.f2*k); doc.setTextColor(203,213,225); doc.text(pdfTxt(o.sub),M+s+4,hb*0.7);
+  doc.setTextColor(255,255,255); doc.setFont('helvetica','bold'); doc.setFontSize(t.f3*k); doc.text(pdfTxt(o.titulo),W-M,hb*0.41,{align:'right'});
+  doc.setTextColor(...P.AMB); doc.setFontSize(t.f4*k); doc.text('Nº '+pad4(o.numero),W-M,hb*0.76,{align:'right'});
+  return hb+fio+4;
+}
+
+async function montarPDF(m, r, opts){
   r=recVis(r);
+  const P=pdfPaleta((opts&&opts.estilo)||pdfEstilo());
   const jsPDF = await ensurePDF();
-  const doc = new jsPDF({unit:'mm', format:'a4', compress:true});
-  const W=210, H=297, M=12, CW=W-2*M;
-  const NAVY=[15,27,45], AMB=[245,179,1], GR=[107,114,128];
-  const veic=isVeic(m), u=unidade(m);
-  const [logo, foto, fMed, sMec, sResp] = await Promise.all([
+  const [logo, foto, fMed, sMec, sResp, sAdm] = await Promise.all([
     imgData('icons/icon-192.png',192,'image/png'), imgData(m.foto,900), imgData(r.fotoMedidor,900),
-    imgData(r.assinaturaMec,700), imgData(r.assinaturaResp,700)]);
-  const sAdm = await imgData(r.assinaturaAdm,700);
-  const fotosMaq = await Promise.all((r.fotosMaquina||[]).slice(0,6).map(b=>imgData(b,900)));
+    imgData(r.assinaturaMec,900,'image/png'), imgData(r.assinaturaResp,900,'image/png'), imgData(r.assinaturaAdm,900,'image/png')]);
+  const fotosMaq = (await Promise.all((r.fotosMaquina||[]).slice(0,6).map(b=>imgData(b,900)))).filter(Boolean);
+  const img={logo, foto, fMed, sMec, sResp, sAdm, fotosMaq};
+  const novo=()=>new jsPDF({unit:'mm', format:'a4', compress:true});
+  // Tudo em uma página: começa no tamanho maior e vai compactando até caber. Só passa de uma página se nem o menor tamanho legível couber.
+  let doc=null;
+  for(const k of [1.12, 1.06, 1, 0.94, 0.88, 0.82, 0.78]){ const d=desenharOS(novo(), m, r, img, P, k); if(d.getNumberOfPages()===1){ doc=d; break; } }
+  if(!doc) doc=desenharOS(novo(), m, r, img, P, 1);
+  return doc.output('blob');
+}
 
-  // Cabeçalho
-  doc.setFillColor(...NAVY); doc.rect(0,0,W,27,'F'); doc.setFillColor(...AMB); doc.rect(0,27,W,1.6,'F');
-  if(logo) doc.addImage(logo.data,'PNG',M,4.5,18,18,undefined,'FAST');
-  doc.setTextColor(255,255,255); doc.setFont('helvetica','bold'); doc.setFontSize(17); doc.text('BM Sistemas',M+22,13);
-  doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor(203,213,225); doc.text('Controle de Frota - Oficina e Manutenção',M+22,19);
-  doc.setTextColor(255,255,255); doc.setFont('helvetica','bold'); doc.setFontSize(12); doc.text('ORDEM DE SERVIÇO',W-M,11,{align:'right'});
-  doc.setTextColor(...AMB); doc.setFontSize(20); doc.text('Nº '+pad4(r.numero),W-M,20.5,{align:'right'});
-  let y=34;
+/* Desenha a OS. k = escala (1 = normal; menor = mais compacto). */
+function desenharOS(doc, m, r, img, P, k){
+  const W=210, H=297, M=10, CW=W-2*M;
+  const veic=isVeic(m), u=unidade(m);
+  const fs=(n)=>n*k, T=(s)=>pdfTxt(s||'-');
+  const mg={left:M, right:M, top:12, bottom:13}, fimPag=H-mg.bottom;
+  const base={fontSize:fs(8), cellPadding:1.1*k, lineColor:P.LIN, lineWidth:0.2, textColor:P.TXT, valign:'middle', overflow:'linebreak'};
+  const cab={...P.CAB, fontSize:fs(8)}, rot={fontStyle:'bold', fillColor:P.ROT};
 
-  // Equipamento: foto + dados
-  const bw=64, bh=48;
-  doc.setDrawColor(209,213,219); doc.setFillColor(243,244,246); doc.roundedRect(M,y,bw,bh,2,2,'FD');
-  if(foto){ const k=Math.min(bw/foto.w, bh/foto.h); const w=foto.w*k, h=foto.h*k; doc.addImage(foto.data,'JPEG',M+(bw-w)/2,y+(bh-h)/2,w,h); }
-  const eq=[['Equipamento',m.nome],['Modelo / tipo',m.tipo||CATS[m.categoria]?.nome||'-'],['Ano',m.ano||'-']];
-  if(veic){ eq.push(['Placa',m.placa||'-'],['Chassi',m.chassi||'-']); } else eq.push(['Nº de série',m.serie||'-']);
-  eq.push([medidorNome(m),r.leitura!=null?num(r.leitura)+' '+u:'-']);
-  doc.autoTable({startY:y, margin:{left:M+bw+4,right:M}, theme:'grid', body:eq.map(([a,b])=>[pdfTxt(a),pdfTxt(b)]),
-    styles:{fontSize:9, cellPadding:1.6, lineColor:[209,213,219], lineWidth:0.2, textColor:[17,24,39]},
-    columnStyles:{0:{fontStyle:'bold', fillColor:[243,244,246], cellWidth:30}}});
-  y=Math.max(y+bh, doc.lastAutoTable.finalY)+4;
+  let y=pdfCabecalho(doc, P, k, {M, logo:img.logo, sub:'Controle de Frota - Oficina e Manutenção', titulo:'ORDEM DE SERVIÇO', numero:r.numero});
 
-  // Dados da OS
-  doc.autoTable({startY:y, margin:{left:M,right:M}, theme:'grid',
-    head:[[{content:'DADOS DA ORDEM DE SERVIÇO', colSpan:4}]],
-    body:[['Entrada',dtBR(r.entrada),'Saída',dtBR(r.saida)],['Solicitante',pdfTxt(r.solicitante||'-'),'Mecânico',pdfTxt(r.mecanico||'-')],
-          ['Responsável',pdfTxt(r.responsavel||'-'),'Situação',statusOS(r)]],
-    styles:{fontSize:9, cellPadding:1.6, lineColor:[209,213,219], lineWidth:0.2, textColor:[17,24,39]},
-    headStyles:{fillColor:NAVY, textColor:255, fontStyle:'bold', fontSize:9},
-    columnStyles:{0:{fontStyle:'bold',fillColor:[243,244,246],cellWidth:28},2:{fontStyle:'bold',fillColor:[243,244,246],cellWidth:24}}});
-  y=doc.lastAutoTable.finalY+4;
+  // Equipamento e dados da OS: foto à esquerda, tabela à direita
+  const bw=46*k, tx=img.foto ? M+bw+3 : M;
+  const leit=r.leitura!=null ? num(r.leitura)+' '+u : '-';
+  const linhas = [
+    veic ? ['Equipamento',T(m.nome),'Placa',T(m.placa)] : ['Equipamento',{content:T(m.nome),colSpan:3}],
+    ['Modelo / tipo',{content:T(m.tipo||CATS[m.categoria]?.nome),colSpan:3}],
+    [veic?'Chassi':'Nº de série',T(veic?m.chassi:m.serie),'Ano',T(m.ano)],
+    [medidorNome(m),leit,'Situação',statusOS(r)],
+    ['Entrada',T(dtBR(r.entrada)),'Saída',T(dtBR(r.saida))],
+    ['Solicitante',T(r.solicitante),'Mecânico',T(r.mecanico)],
+    ['Responsável',{content:T(r.responsavel),colSpan:3}]];
+  doc.autoTable({startY:y, margin:{...mg, left:tx}, theme:'grid', body:linhas, styles:{...base, cellPadding:1.2*k},
+    columnStyles:{0:{...rot, cellWidth:25*k}, 2:{...rot, cellWidth:20*k}, 3:{cellWidth:38*k}}});
+  const fimTab=doc.lastAutoTable.finalY;
+  if(img.foto){ const bh=fimTab-y;
+    doc.setDrawColor(...P.LIN); doc.setLineWidth(0.2);
+    if(P.br) doc.rect(M,y,bw,bh,'S'); else { doc.setFillColor(243,244,246); doc.rect(M,y,bw,bh,'FD'); }
+    const q=Math.min((bw-1)/img.foto.w,(bh-1)/img.foto.h), w=img.foto.w*q, h=img.foto.h*q; doc.addImage(img.foto.data,'JPEG',M+(bw-w)/2,y+(bh-h)/2,w,h); }
+  y=fimTab+3*k;
 
-  const bloco=(titulo,txt)=>{ if(!txt) return; doc.autoTable({startY:y, margin:{left:M,right:M}, theme:'grid', head:[[titulo]], body:[[pdfTxt(txt)]],
-    styles:{fontSize:9, cellPadding:2, lineColor:[209,213,219], lineWidth:0.2, textColor:[17,24,39]}, headStyles:{fillColor:NAVY,textColor:255,fontSize:9}}); y=doc.lastAutoTable.finalY+4; };
-  bloco('SERVIÇO SOLICITADO / DEFEITO RELATADO', r.servicoSolicitado);
+  const bloco=(titulos, textos)=>{ doc.autoTable({startY:y, margin:mg, theme:'grid', head:[titulos], body:[textos.map(pdfTxt)], rowPageBreak:'avoid',
+    styles:{...base, cellPadding:1.4*k, valign:'top'}, headStyles:cab, columnStyles: titulos.length>1 ? {0:{minCellWidth:CW*0.3},1:{minCellWidth:CW*0.3}} : {}}); y=doc.lastAutoTable.finalY+3*k; };
+  if(r.servicoSolicitado) bloco(['SERVIÇO SOLICITADO / DEFEITO RELATADO'],[r.servicoSolicitado]);
 
-  // Checklist
+  // Checklist: com mais de 8 itens vai em duas colunas lado a lado (metade da altura)
   const ck=r.checklist||[];
   if(ck.length){
     const cnt={ok:0,nok:0,na:0}; ck.forEach(c=>{ if(cnt[c.st]!=null) cnt[c.st]++; });
-    doc.autoTable({startY:y, margin:{left:M,right:M}, theme:'grid',
-      head:[[{content:`CHECKLIST DE INSPEÇÃO  (${cnt.ok} OK - ${cnt.nok} não OK - ${cnt.na} N/A)`, colSpan:6}],['#','Item','OK','Não OK','N/A','Observação']],
-      body:ck.map((c,i)=>[i+1, pdfTxt(c.item), c.st==='ok'?'X':'', c.st==='nok'?'X':'', c.st==='na'?'X':'', pdfTxt(c.obs||'')]),
-      styles:{fontSize:8, cellPadding:1.3, lineColor:[209,213,219], lineWidth:0.2, textColor:[17,24,39], valign:'middle'},
-      headStyles:{fillColor:NAVY, textColor:255, fontSize:8, halign:'center'},
-      columnStyles:{0:{cellWidth:7,halign:'center'},1:{cellWidth:68},2:{cellWidth:11,halign:'center',fontStyle:'bold'},3:{cellWidth:13,halign:'center',fontStyle:'bold'},4:{cellWidth:10,halign:'center',fontStyle:'bold'}},
-      didParseCell:(d)=>{ if(d.section!=='body') return; const st=ck[d.row.index]?.st;
-        if(d.column.index===2 && st==='ok') d.cell.styles.textColor=[22,163,74];
-        if(d.column.index===3 && st==='nok'){ d.cell.styles.textColor=[220,38,38]; }
-        if(st==='nok') d.cell.styles.fillColor=[254,242,242]; }});
-    y=doc.lastAutoTable.finalY+4;
+    const titulo=`CHECKLIST DE INSPEÇÃO  (${cnt.ok} OK - ${cnt.nok} não OK - ${cnt.na} N/A)`;
+    const ckBase={...base, fontSize:fs(7.5), cellPadding:0.9*k};
+    const marca=(lista)=>(d)=>{ if(d.section!=='body') return; const st=lista[d.row.index]?.st;
+      if(d.column.index===2 && st==='ok') d.cell.styles.textColor=P.VERDE;
+      if(d.column.index===3 && st==='nok') d.cell.styles.textColor=P.VERM;
+      if(st==='nok' && P.NOKBG) d.cell.styles.fillColor=P.NOKBG; };
+    const X={halign:'center', fontStyle:'bold'};
+    if(ck.length>8){
+      const meio=Math.ceil(ck.length/2), gap=3, lw=(CW-gap)/2;
+      const cols={0:{cellWidth:7*k,halign:'center'}, 2:{...X,cellWidth:9*k}, 3:{...X,cellWidth:12*k}, 4:{...X,cellWidth:9*k}};
+      // altura prevista (com quebra de linha dos itens), para as duas metades nunca caírem em páginas diferentes
+      doc.setFont('helvetica','normal'); doc.setFontSize(fs(7.5));
+      const lh=fs(7.5)*0.3528*1.15, wItem=lw-37*k-1.8*k;
+      const altDe=(lista)=>lista.reduce((s,c)=>s+doc.splitTextToSize(pdfTxt(c.item),wItem).length*lh+1.8*k,0);
+      const alt=2*(lh+1.8*k)+Math.max(altDe(ck.slice(0,meio)),altDe(ck.slice(meio)))+2;
+      if(y+alt>fimPag){ doc.addPage(); y=mg.top; }
+      doc.autoTable({startY:y, margin:mg, theme:'grid', body:[[{content:titulo, styles:{...cab, halign:'center'}}]], styles:ckBase});
+      const y0=doc.lastAutoTable.finalY, pg=doc.getCurrentPageInfo().pageNumber; let fim=y0;
+      [ck.slice(0,meio), ck.slice(meio)].forEach((lista,j)=>{
+        doc.setPage(pg);
+        const left=M+j*(lw+gap);
+        doc.autoTable({startY:y0, margin:{...mg, left, right:W-left-lw}, tableWidth:lw, theme:'grid',
+          head:[['#','Item','OK','Não OK','N/A']], body:lista.map((c,i)=>[j*meio+i+1, pdfTxt(c.item), c.st==='ok'?'X':'', c.st==='nok'?'X':'', c.st==='na'?'X':'']),
+          styles:ckBase, headStyles:{...cab, fontSize:fs(7.5), halign:'center'}, columnStyles:cols, didParseCell:marca(lista)});
+        fim=Math.max(fim, doc.lastAutoTable.finalY);
+      });
+      doc.setPage(pg); y=fim;
+      const obs=ck.map((c,i)=>String(c.obs||'').trim()?`${i+1}. ${c.item}: ${String(c.obs).trim()}`:'').filter(Boolean);
+      if(obs.length){ doc.autoTable({startY:y, margin:mg, theme:'grid', body:[[pdfTxt('Observações do checklist:  '+obs.join('   |   '))]], styles:ckBase}); y=doc.lastAutoTable.finalY; }
+    } else {
+      doc.autoTable({startY:y, margin:mg, theme:'grid',
+        head:[[{content:titulo, colSpan:6}],['#','Item','OK','Não OK','N/A','Observação']],
+        body:ck.map((c,i)=>[i+1, pdfTxt(c.item), c.st==='ok'?'X':'', c.st==='nok'?'X':'', c.st==='na'?'X':'', pdfTxt(c.obs||'')]),
+        styles:ckBase, headStyles:{...cab, fontSize:fs(7.5), halign:'center'},
+        columnStyles:{0:{cellWidth:7,halign:'center'}, 1:{cellWidth:68}, 2:{...X,cellWidth:11}, 3:{...X,cellWidth:13}, 4:{...X,cellWidth:10}}, didParseCell:marca(ck)});
+      y=doc.lastAutoTable.finalY;
+    }
+    y+=3*k;
   }
 
-  // Peças e serviços
-  const pc=(r.pecas||[]);
-  doc.autoTable({startY:y, margin:{left:M,right:M}, theme:'grid',
+  // Peças e serviços (totais em uma linha só)
+  const pc=r.pecas||[];
+  doc.autoTable({startY:y, margin:mg, theme:'grid', showFoot:'lastPage', rowPageBreak:'avoid',
     head:[[{content:'PEÇAS E SERVIÇOS',colSpan:4}],['Item / serviço','Qtd','Valor unit.','Total']],
-    body: pc.length ? pc.map(p=>[pdfTxt(p.desc), num(p.qtd), brlPDF(p.unit), brlPDF((Number(p.qtd)||0)*(Number(p.unit)||0))]) : [[{content:'Nenhuma peça lançada',colSpan:4,styles:{textColor:GR}}]],
-    foot:[[{content:'Subtotal peças',colSpan:3,styles:{halign:'right'}},brlPDF(r.totalPecas)],[{content:'Mão de obra',colSpan:3,styles:{halign:'right'}},brlPDF(r.maoObra)],
-          [{content:'TOTAL GERAL',colSpan:3,styles:{halign:'right',fontSize:10}},{content:brlPDF(r.custo),styles:{fontSize:10}}]],
-    styles:{fontSize:9, cellPadding:1.6, lineColor:[209,213,219], lineWidth:0.2, textColor:[17,24,39]},
-    headStyles:{fillColor:NAVY,textColor:255,fontSize:9}, footStyles:{fillColor:[254,243,199],textColor:[17,24,39],fontStyle:'bold'},
-    columnStyles:{1:{cellWidth:16,halign:'center'},2:{cellWidth:30,halign:'right'},3:{cellWidth:32,halign:'right'}}, showFoot:'lastPage',
+    body: pc.length ? pc.map(p=>[pdfTxt(p.desc), num(p.qtd), brlPDF(p.unit), brlPDF((Number(p.qtd)||0)*(Number(p.unit)||0))]) : [[{content:'Nenhuma peça lançada',colSpan:4,styles:{textColor:P.GR}}]],
+    foot:[[{content:`Subtotal peças: ${brlPDF(r.totalPecas)}      Mão de obra: ${brlPDF(r.maoObra)}`,styles:{halign:'right'}},
+           {content:'TOTAL GERAL',colSpan:2,styles:{halign:'right',fontSize:fs(9)}},{content:brlPDF(r.custo),styles:{halign:'right',fontSize:fs(9)}}]],
+    styles:base, headStyles:cab, footStyles:{...P.PE, fontSize:fs(8)},
+    columnStyles:{1:{cellWidth:16,halign:'center'},2:{cellWidth:30,halign:'right'},3:{cellWidth:32,halign:'right'}},
     didParseCell:(d)=>{ if(d.section==='head' && d.row.index===1 && d.column.index>0) d.cell.styles.halign = d.column.index===1?'center':'right'; }});
-  y=doc.lastAutoTable.finalY+4;
-  bloco('SERVIÇO EXECUTADO', r.servicoExecutado);
-  bloco('OBSERVAÇÕES', r.observacoes);
+  y=doc.lastAutoTable.finalY+3*k;
+
+  // Serviço executado e observações lado a lado
+  const ex=String(r.servicoExecutado||'').trim(), ob=String(r.observacoes||'').trim();
+  if(ex && ob) bloco(['SERVIÇO EXECUTADO','OBSERVAÇÕES'],[ex,ob]);
+  else if(ex) bloco(['SERVIÇO EXECUTADO'],[ex]);
+  else if(ob) bloco(['OBSERVAÇÕES'],[ob]);
 
   // Fotos
-  const fts=[...(fMed?[{i:fMed,c:'Foto do '+medidorNome(m).toLowerCase()}]:[]), ...fotosMaq.filter(Boolean).map((i,k)=>({i,c:'Foto '+(k+1)}))];
+  const fts=[...(img.fMed?[{i:img.fMed,c:'Foto do '+medidorNome(m).toLowerCase()}]:[]), ...img.fotosMaq.map((i,j)=>({i,c:'Foto '+(j+1)}))];
   if(fts.length){
-    const cw=(CW-8)/3, ch=44;
-    if(y+12+ch>H-60){ doc.addPage(); y=16; }
-    doc.setFont('helvetica','bold'); doc.setFontSize(9); doc.setTextColor(...NAVY); doc.text('FOTOS',M,y+3); y+=6;
-    fts.forEach((f,k)=>{ const col=k%3; if(col===0 && k>0){ y+=ch+8; if(y+ch>H-20){ doc.addPage(); y=16; } }
-      const x=M+col*(cw+4); doc.setFillColor(243,244,246); doc.rect(x,y,cw,ch,'F');
-      const s=Math.min(cw/f.i.w, ch/f.i.h), w=f.i.w*s, h=f.i.h*s; doc.addImage(f.i.data,'JPEG',x+(cw-w)/2,y+(ch-h)/2,w,h);
-      doc.setFont('helvetica','normal'); doc.setFontSize(7.5); doc.setTextColor(...GR); doc.text(pdfTxt(f.c),x+cw/2,y+ch+3.5,{align:'center'}); });
-    y+=ch+9;
+    const nc=fts.length<=3?3:4, gf=3, cw=(CW-gf*(nc-1))/nc, ch=(nc===3?40:31)*k;
+    if(y+4.5+ch+5>fimPag){ doc.addPage(); y=mg.top; }
+    doc.setFont('helvetica','bold'); doc.setFontSize(fs(8)); doc.setTextColor(...P.NAVY); doc.text('FOTOS',M,y+3); y+=4.5;
+    fts.forEach((f,j)=>{ const col=j%nc; if(col===0 && j>0){ y+=ch+6; if(y+ch+5>fimPag){ doc.addPage(); y=mg.top; } }
+      const x=M+col*(cw+gf);
+      if(P.br){ doc.setDrawColor(...P.LIN); doc.setLineWidth(0.2); doc.rect(x,y,cw,ch,'S'); } else { doc.setFillColor(243,244,246); doc.rect(x,y,cw,ch,'F'); }
+      const q=Math.min(cw/f.i.w, ch/f.i.h), w=f.i.w*q, h=f.i.h*q; doc.addImage(f.i.data,'JPEG',x+(cw-w)/2,y+(ch-h)/2,w,h);
+      doc.setFont('helvetica','normal'); doc.setFontSize(fs(7)); doc.setTextColor(...P.GR); doc.text(pdfTxt(f.c),x+cw/2,y+ch+3,{align:'center'}); });
+    y+=ch+6.5;
   }
 
-  // Assinaturas
-  if(y+46>H-14){ doc.addPage(); y=20; }
-  doc.setFont('helvetica','bold'); doc.setFontSize(9); doc.setTextColor(...NAVY); doc.text('ASSINATURAS',M,y+3); y+=6;
-  const sw=(CW-12)/2;
-  [[sMec,r.mecanico,'Mecânico responsável'],[sResp,r.responsavel,'Responsável / cliente']].forEach(([s,nome,papel],k)=>{
-    const x=M+k*(sw+12);
-    if(s){ const bh2=24, k2=Math.min(sw/s.w, bh2/s.h), w=s.w*k2, h=s.h*k2; doc.addImage(s.data,'JPEG',x+(sw-w)/2,y+(bh2-h),w,h); }
-    doc.setDrawColor(17,24,39); doc.setLineWidth(0.3); doc.line(x,y+26,x+sw,y+26);
-    doc.setFont('helvetica','bold'); doc.setFontSize(9); doc.setTextColor(17,24,39); doc.text(pdfTxt(nome||'________________________'),x+sw/2,y+31,{align:'center'});
-    doc.setFont('helvetica','normal'); doc.setFontSize(8); doc.setTextColor(...GR); doc.text(papel,x+sw/2,y+35,{align:'center'});
+  // Assinaturas: mecânico, responsável e administrador na mesma linha
+  const bx=19*k, altAss=4.5+bx+1+10.5*k;
+  if(y+altAss>fimPag+1){ doc.addPage(); y=mg.top; }
+  doc.setFont('helvetica','bold'); doc.setFontSize(fs(8)); doc.setTextColor(...P.NAVY); doc.text('ASSINATURAS',M,y+3); y+=4.5;
+  const gs=5, sw=(CW-2*gs)/3;
+  const adm=[r.aprovadoEm?'Aprovada em '+dtBR(r.aprovadoEm):'AGUARDANDO APROVAÇÃO', (r.assinadoNome?r.assinadoNome+' - ':'')+'Administrador',
+    r.assinaturaTipo==='pin'?'assinado digitalmente (PIN), código '+(r.assinaturaCodigo||''):''];
+  [[img.sMec, r.mecanico||'________________________', 'Mecânico responsável', r.assinaturaMecTipo==='adm-pin'?'confirmado pelo administrador (PIN), código '+(r.assinaturaMecCodigo||''):''], [img.sResp, r.responsavel||'________________________', 'Responsável / cliente', ''], [img.sAdm, ...adm]].forEach(([s,nome,papel,extra],j)=>{
+    const x=M+j*(sw+gs), yl=y+bx+1;
+    if(s){ const q=Math.min(sw/s.w, bx/s.h), w=s.w*q, h=s.h*q; doc.addImage(s.data,s.fmt,x+(sw-w)/2,y+(bx-h),w,h); }
+    doc.setDrawColor(...P.TXT); doc.setLineWidth(0.3); doc.line(x,yl,x+sw,yl);
+    const linha=(t,tam,dy)=>{ t=pdfTxt(t); let f=fs(tam); doc.setFontSize(f); while(doc.getTextWidth(t)>sw && f>5){ f-=0.25; doc.setFontSize(f); } doc.text(t,x+sw/2,yl+dy*k,{align:'center'}); };
+    doc.setFont('helvetica','bold'); doc.setTextColor(...P.TXT); linha(nome,8.5,3.6);
+    doc.setFont('helvetica','normal'); doc.setTextColor(...P.GR); linha(papel,7.5,6.9);
+    if(extra) linha(extra,7,9.9);
   });
-  // Aprovação do administrador
-  y+=42; if(y+40>H-14){ doc.addPage(); y=20; }
-  { const x=M+(CW-sw)/2;
-    if(sAdm){ const bh2=24, k2=Math.min(sw/sAdm.w, bh2/sAdm.h), w=sAdm.w*k2, h=sAdm.h*k2; doc.addImage(sAdm.data,'JPEG',x+(sw-w)/2,y+(bh2-h),w,h); }
-    doc.setDrawColor(17,24,39); doc.setLineWidth(0.3); doc.line(x,y+26,x+sw,y+26);
-    doc.setFont('helvetica','bold'); doc.setFontSize(9); doc.setTextColor(17,24,39); doc.text(pdfTxt(r.aprovadoEm?'Aprovada em '+dtBR(r.aprovadoEm):'AGUARDANDO APROVACAO'),x+sw/2,y+31,{align:'center'});
-    doc.setFont('helvetica','normal'); doc.setFontSize(8); doc.setTextColor(...GR); doc.text(pdfTxt((r.assinadoNome?r.assinadoNome+' - ':'')+'Administrador'+(r.assinaturaTipo==='pin'?' - assinado digitalmente (PIN), codigo '+(r.assinaturaCodigo||''):'')),x+sw/2,y+35,{align:'center'}); }
 
   // Rodapé
   const n=doc.getNumberOfPages(), ger=new Date().toLocaleString('pt-BR');
-  for(let i=1;i<=n;i++){ doc.setPage(i); doc.setDrawColor(229,231,235); doc.setLineWidth(0.3); doc.line(M,H-10,W-M,H-10);
-    doc.setFont('helvetica','normal'); doc.setFontSize(7.5); doc.setTextColor(...GR);
+  for(let i=1;i<=n;i++){ doc.setPage(i); doc.setDrawColor(...(P.br?P.LIN:[229,231,235])); doc.setLineWidth(0.3); doc.line(M,H-9.5,W-M,H-9.5);
+    doc.setFont('helvetica','normal'); doc.setFontSize(7); doc.setTextColor(...P.GR);
     doc.text(pdfTxt(`BM Sistemas - Controle de Frota - OS ${pad4(r.numero)} - ${m.nome}`),M,H-6);
     doc.text(`Gerado em ${pdfTxt(ger)} - Página ${i}/${n}`,W-M,H-6,{align:'right'}); }
-  return doc.output('blob');
+  return doc;
 }
 
 async function pdfOS(m,r){
   toast('Gerando PDF…',4000);
-  let blob; try{ blob=await montarPDF(m,r); }catch(e){ alert('Não foi possível gerar o PDF: '+(e.message||e)); return; }
+  const estilo=pdfEstilo();
+  let blob; try{ blob=await montarPDF(m,r,{estilo}); }catch(e){ alert('Não foi possível gerar o PDF: '+(e.message||e)); return; }
   const nome=`OS-${pad4(r.numero)}-${m.nome.replace(/[^\w-]+/g,'-')}.pdf`;
   const file=new File([blob],nome,{type:'application/pdf'});
-  const url=URL.createObjectURL(blob);
+  const url=URL.createObjectURL(blob); $('#toast').hidden=true;
   const body=abrir(`PDF da OS ${pad4(r.numero)}`, `
-    <div class="block pdf-ok"><b>📄 ${esc(nome)}</b><br><small>${(blob.size/1024).toFixed(0)} KB · A4 · pronto para imprimir ou enviar</small></div>
+    ${pdfEstiloHTML(estilo)}
+    <div class="block pdf-ok"><b>📄 ${esc(nome)}</b><br><small>${(blob.size/1024).toFixed(0)} KB · A4 · ${estilo==='branco'?'fundo branco':'colorido'} · pronto para imprimir ou enviar</small></div>
     <div class="stack">
       <button class="btn pri" id="pShare">📤 Compartilhar PDF (WhatsApp, e-mail…)</button>
       <a class="btn dark" id="pDown" href="${url}" download="${esc(nome)}">⬇️ Baixar PDF</a>
       <a class="btn ghost" id="pOpen" href="${url}" target="_blank" rel="noopener">🖨️ Abrir para imprimir</a>
     </div>`);
+  pdfEstiloLigar(body, ()=>pdfOS(m,r));
   const podeShare = navigator.canShare && navigator.canShare({files:[file]});
   if(!podeShare) $('#pShare',body).hidden=true;
   $('#pShare',body).onclick=async()=>{ try{ await navigator.share({files:[file], title:`OS ${pad4(r.numero)} — ${m.nome}`}); }catch(e){ if(e.name!=='AbortError') toast('Não foi possível compartilhar'); } };
@@ -1385,28 +1529,23 @@ function resumoRecibo(m,r){
   return [`🧾 *Recibo ${pad4(r.numero)}*`, `💰 ${brl(r.valor)} (${extenso(r.valor)})`, `👤 Recebedor: ${r.recebedor||'—'}`, `🏢 Pagador: ${r.pagador||'—'}`,
     `📅 ${dataBR(r.data)} · ${r.forma||''}`, `🚜 ${m.nome}${m.placa?' · '+m.placa:''}`, '', '*Referente a:* '+(r.referente||'—')].join('\n');
 }
-async function montarPDFRecibo(m, r){
+async function montarPDFRecibo(m, r, opts){
   const jsPDF = await ensurePDF();
   const doc = new jsPDF({unit:'mm', format:'a4', compress:true});
   const W=210, H=297, M=14, CW=W-2*M;
-  const NAVY=[15,27,45], AMB=[245,179,1], GR=[107,114,128];
-  const [logo, sRec, sPag] = await Promise.all([imgData('icons/icon-192.png',192,'image/png'), imgData(r.assinaturaResp,700), imgData(r.assinaturaMec,700)]);
-  doc.setFillColor(...NAVY); doc.rect(0,0,W,27,'F'); doc.setFillColor(...AMB); doc.rect(0,27,W,1.6,'F');
-  if(logo) doc.addImage(logo.data,'PNG',M,4.5,18,18,undefined,'FAST');
-  doc.setTextColor(255,255,255); doc.setFont('helvetica','bold'); doc.setFontSize(17); doc.text('BM Sistemas',M+22,13);
-  doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor(203,213,225); doc.text('Controle de Frota - Recibo de Pagamento',M+22,19);
-  doc.setTextColor(255,255,255); doc.setFont('helvetica','bold'); doc.setFontSize(12); doc.text('RECIBO',W-M,11,{align:'right'});
-  doc.setTextColor(...AMB); doc.setFontSize(20); doc.text('Nº '+pad4(r.numero),W-M,20.5,{align:'right'});
-  let y=38;
+  const P=pdfPaleta((opts&&opts.estilo)||pdfEstilo()), NAVY=P.NAVY, AMB=P.AMB, GR=P.GR;
+  const [logo, sRec, sPag] = await Promise.all([imgData('icons/icon-192.png',192,'image/png'), imgData(r.assinaturaResp,900,'image/png'), imgData(r.assinaturaMec,900,'image/png')]);
+  let y=pdfCabecalho(doc, P, 1, {M, logo, sub:'Controle de Frota - Recibo de Pagamento', titulo:'RECIBO', numero:r.numero, t:{hb:27, logo:18, f1:17, f2:9, f3:12, f4:20}})+5;
   // caixa do valor
-  doc.setFillColor(254,243,199); doc.setDrawColor(...AMB); doc.roundedRect(W-M-70,y,70,16,2,2,'FD');
+  if(P.br){ doc.setDrawColor(0,0,0); doc.setLineWidth(0.4); doc.roundedRect(W-M-70,y,70,16,2,2,'S'); }
+  else { doc.setFillColor(254,243,199); doc.setDrawColor(...AMB); doc.roundedRect(W-M-70,y,70,16,2,2,'FD'); }
   doc.setTextColor(...NAVY); doc.setFont('helvetica','bold'); doc.setFontSize(9); doc.text('VALOR',W-M-66,y+5.5);
   doc.setFontSize(16); doc.text(pdfTxt(brl(r.valor)).replace(/ /g,' '),W-M-4,y+12,{align:'right'});
   y+=26;
   // texto corrido
   const docTxt = r.recebedorDoc ? `, CPF ${r.recebedorDoc},` : '';
   const txt = `Eu, ${r.recebedor||'________________'}${docTxt} declaro que recebi de ${r.pagador||'________________'} a importância de ${brl(r.valor).replace(/ /g,' ')} (${extenso(r.valor)}), referente a ${r.referente||'________________'}.`;
-  doc.setFont('helvetica','normal'); doc.setFontSize(12); doc.setTextColor(17,24,39);
+  doc.setFont('helvetica','normal'); doc.setFontSize(12); doc.setTextColor(...P.TXT);
   const linhas=doc.splitTextToSize(pdfTxt(txt), CW); doc.text(linhas, M, y, {lineHeightFactor:1.6}); y+=linhas.length*12*0.3528*1.6+6;
   doc.text(pdfTxt('Para clareza, firmo o presente recibo, dando plena e geral quitação do valor acima.'), M, y); y+=12;
   // detalhes
@@ -1414,8 +1553,8 @@ async function montarPDFRecibo(m, r){
   if(r.osRef) det.push(['Ordem de serviço','OS '+pad4(r.osRef)]);
   if(r.observacoes) det.push(['Observações',r.observacoes]);
   doc.autoTable({startY:y, margin:{left:M,right:M}, theme:'grid', body:det.map(([a,b])=>[pdfTxt(a),pdfTxt(b)]),
-    styles:{fontSize:10, cellPadding:2, lineColor:[209,213,219], lineWidth:0.2, textColor:[17,24,39]},
-    columnStyles:{0:{fontStyle:'bold', fillColor:[243,244,246], cellWidth:45}}});
+    styles:{fontSize:10, cellPadding:2, lineColor:P.LIN, lineWidth:0.2, textColor:P.TXT},
+    columnStyles:{0:{fontStyle:'bold', fillColor:P.ROT, cellWidth:45}}});
   y=doc.lastAutoTable.finalY+12;
   const [a,mm,d]=(r.data||hoje()).split('-'); const MESES=['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
   doc.setFontSize(11); doc.text(pdfTxt(`${r.cidade?r.cidade+', ':''}${Number(d)} de ${MESES[Number(mm)-1]} de ${a}.`), W-M, y, {align:'right'}); y+=16;
@@ -1424,9 +1563,9 @@ async function montarPDFRecibo(m, r){
   const sw=(CW-14)/2;
   [[sRec,r.recebedor,'Recebedor'+(r.recebedorDoc?' - '+r.recebedorDoc:'')],[sPag,r.pagador,'Pagador']].forEach(([s,nome,papel],k)=>{
     const x=M+k*(sw+14);
-    if(s){ const bh2=24, k2=Math.min(sw/s.w, bh2/s.h), w=s.w*k2, h=s.h*k2; doc.addImage(s.data,'JPEG',x+(sw-w)/2,y+(bh2-h),w,h); }
-    doc.setDrawColor(17,24,39); doc.setLineWidth(0.3); doc.line(x,y+26,x+sw,y+26);
-    doc.setFont('helvetica','bold'); doc.setFontSize(10); doc.setTextColor(17,24,39); doc.text(pdfTxt(nome||'________________________'),x+sw/2,y+31,{align:'center'});
+    if(s){ const bh2=24, k2=Math.min(sw/s.w, bh2/s.h), w=s.w*k2, h=s.h*k2; doc.addImage(s.data,s.fmt,x+(sw-w)/2,y+(bh2-h),w,h); }
+    doc.setDrawColor(...P.TXT); doc.setLineWidth(0.3); doc.line(x,y+26,x+sw,y+26);
+    doc.setFont('helvetica','bold'); doc.setFontSize(10); doc.setTextColor(...P.TXT); doc.text(pdfTxt(nome||'________________________'),x+sw/2,y+31,{align:'center'});
     doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor(...GR); doc.text(pdfTxt(papel),x+sw/2,y+35.5,{align:'center'});
   });
   y+=44;
@@ -1436,11 +1575,12 @@ async function montarPDFRecibo(m, r){
     const ch=70, cw=(CW-8)/3;
     if(y+ch+10>H-14){ doc.addPage(); y=20; }
     doc.setFont('helvetica','bold'); doc.setFontSize(9); doc.setTextColor(...NAVY); doc.text('COMPROVANTE',M,y); y+=4;
-    comps.forEach((c,k)=>{ const x=M+k*(cw+4); doc.setFillColor(243,244,246); doc.rect(x,y,cw,ch,'F');
+    comps.forEach((c,k)=>{ const x=M+k*(cw+4);
+      if(P.br){ doc.setDrawColor(...P.LIN); doc.setLineWidth(0.2); doc.rect(x,y,cw,ch,'S'); } else { doc.setFillColor(243,244,246); doc.rect(x,y,cw,ch,'F'); }
       const s2=Math.min(cw/c.w, ch/c.h), w=c.w*s2, h=c.h*s2; doc.addImage(c.data,'JPEG',x+(cw-w)/2,y+(ch-h)/2,w,h); });
   }
   const n=doc.getNumberOfPages(), ger=new Date().toLocaleString('pt-BR');
-  for(let i=1;i<=n;i++){ doc.setPage(i); doc.setDrawColor(229,231,235); doc.setLineWidth(0.3); doc.line(M,H-10,W-M,H-10);
+  for(let i=1;i<=n;i++){ doc.setPage(i); doc.setDrawColor(...(P.br?P.LIN:[229,231,235])); doc.setLineWidth(0.3); doc.line(M,H-10,W-M,H-10);
     doc.setFont('helvetica','normal'); doc.setFontSize(7.5); doc.setTextColor(...GR);
     doc.text(pdfTxt(`BM Sistemas - Recibo ${pad4(r.numero)} - ${m.nome}`),M,H-6);
     doc.text(`Gerado em ${pdfTxt(ger)} - Página ${i}/${n}`,W-M,H-6,{align:'right'}); }
@@ -1448,16 +1588,19 @@ async function montarPDFRecibo(m, r){
 }
 async function pdfRecibo(m,r){
   toast('Gerando PDF…',4000);
-  let blob; try{ blob=await montarPDFRecibo(m,r); }catch(e){ alert('Não foi possível gerar o PDF: '+(e.message||e)); return; }
+  const estilo=pdfEstilo();
+  let blob; try{ blob=await montarPDFRecibo(m,r,{estilo}); }catch(e){ alert('Não foi possível gerar o PDF: '+(e.message||e)); return; }
   const nome=`Recibo-${pad4(r.numero)}-${(r.recebedor||m.nome).replace(/[^\w-]+/g,'-')}.pdf`;
-  const file=new File([blob],nome,{type:'application/pdf'}), url=URL.createObjectURL(blob);
+  const file=new File([blob],nome,{type:'application/pdf'}), url=URL.createObjectURL(blob); $('#toast').hidden=true;
   const body=abrir(`PDF do recibo ${pad4(r.numero)}`, `
-    <div class="block pdf-ok"><b>📄 ${esc(nome)}</b><br><small>${(blob.size/1024).toFixed(0)} KB · A4 · pronto para imprimir ou enviar</small></div>
+    ${pdfEstiloHTML(estilo)}
+    <div class="block pdf-ok"><b>📄 ${esc(nome)}</b><br><small>${(blob.size/1024).toFixed(0)} KB · A4 · ${estilo==='branco'?'fundo branco':'colorido'} · pronto para imprimir ou enviar</small></div>
     <div class="stack">
       <button class="btn pri" id="pShare">📤 Compartilhar PDF (WhatsApp, e-mail…)</button>
       <a class="btn dark" href="${url}" download="${esc(nome)}">⬇️ Baixar PDF</a>
       <a class="btn ghost" href="${url}" target="_blank" rel="noopener">🖨️ Abrir para imprimir</a>
     </div>`);
+  pdfEstiloLigar(body, ()=>pdfRecibo(m,r));
   if(!(navigator.canShare && navigator.canShare({files:[file]}))) $('#pShare',body).hidden=true;
   $('#pShare',body).onclick=async()=>{ try{ await navigator.share({files:[file], title:`Recibo ${pad4(r.numero)}`}); }catch(e){ if(e.name!=='AbortError') toast('Não foi possível compartilhar'); } };
 }
