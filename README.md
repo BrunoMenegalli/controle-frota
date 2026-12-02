@@ -54,6 +54,12 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 - **Assistente:** lança e corrige equipamentos, documentos, revisões, OS, recibos, compras e saídas. Não vê custos, não finaliza OS, não altera OS finalizada e não exclui nada.
 - Regras no banco em `supabase/papel-assistente.sql` (já aplicado). Em **Gerenciar acessos** dá para liberar como Membro ou Assistente.
 
+## v3.8.4 — PDF direto na OS, na revisão e no recibo
+
+- Os formulários de **Ordem de Serviço** e de **revisão rápida** ganharam o campo **Documentos (PDF ou foto)**, com o tipo do documento (nota, comprovante, recibo, orçamento, garantia). O arquivo é gravado junto do lançamento ao salvar.
+- O detalhe da **revisão** e o do **recibo** ganharam o botão **📁 Documentos**, como a OS já tinha, para ver, exportar e anexar depois.
+- Como no restante do app, só o administrador anexa; comprovantes e notas continuam visíveis só para ele.
+
 ## v3.8.3 — Valor não some mais com o cadeado fechado
 
 - Com o cadeado fechado, o app aceitava o custo digitado e descartava sem avisar. Agora a **revisão rápida** não mostra o campo de custo nessa situação e, junto com a **OS**, exibe no topo o aviso "Cadeado fechado", com o botão **Abrir cadeado** (pede o PIN e volta para o formulário).

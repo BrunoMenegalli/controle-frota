@@ -1,6 +1,6 @@
 'use strict';
 /* BM Sistemas — Controle de Frota — PWA offline. Dados ficam no aparelho (IndexedDB). */
-const APP_VERSION = '3.8.3';
+const APP_VERSION = '3.8.4';
 const MAX_PX = 1280, JPEG_Q = 0.8;
 
 /* Categorias: definem campos (série x chassi/placa), itens de vencimento e checklist da OS */
@@ -512,7 +512,7 @@ async function listaArquivos(m, osRef){
   let titulo='Documentos — '+m.nome;
   if(osRef){
     const daOS=arqs.filter(a=>a.revisaoId===osRef.id);
-    titulo=`Documentos da OS ${pad4(osRef.numero)}`;
+    titulo = osRef.tipo==='os' ? `Documentos da OS ${pad4(osRef.numero)}` : osRef.tipo==='recibo' ? `Documentos do recibo ${pad4(osRef.numero)}` : `Documentos da revisão de ${dataBR(osRef.data)}`;
     const resto=arqs.filter(a=>a.revisaoId!==osRef.id);
     arqs=[...daOS, ...resto.map(a=>({...a, outro:true}))];
   }
@@ -520,11 +520,30 @@ async function listaArquivos(m, osRef){
     <div class="meta"><b>${esc(a.titulo)}</b><span>${esc(a.cat)}${a.data?' · '+dataBR(a.data):''}${a.outro?' · do veículo':''}</span></div></button>`;
   const body=abrir(titulo, `
     <div class="list">${arqs.length?arqs.map(linha).join(''):`<div class="empty">Nenhum documento anexado${souAdmin()?' ainda.':'.'}</div>`}</div>
-    ${souAdmin()?`<button class="btn ghost mt8" id="laAdd">＋ Anexar documento${osRef?' a esta OS':''}</button>`:''}
+    ${souAdmin()?`<button class="btn ghost mt8" id="laAdd">＋ Anexar documento${osRef?(osRef.tipo==='os'?' a esta OS':osRef.tipo==='recibo'?' a este recibo':' a esta revisão'):''}</button>`:''}
     <p class="note">Garantias, documentos do veículo e certificados aparecem para a equipe. Comprovantes de pagamento, notas, recibos e orçamentos aparecem só para o administrador.</p>`);
   body.querySelectorAll('[data-la]').forEach(b=>b.onclick=()=>{ const a=arqs[+b.dataset.la]; if(a) abrirArquivo(a.ref, a.nome, a.tipo, a.titulo+' — '+m.nome, `${a.cat}-${m.nome}-${a.data||''}`); });
   const add=$('#laAdd',body); if(add) add.onclick=()=>formArquivo(m, regs, osRef&&osRef.id);
 }
+/* Campo "Documentos (PDF ou foto)" dentro da OS e da revisão. Só o administrador anexa, como no restante do app. */
+function docsCampoHTML(){
+  if(!souAdmin()) return '';
+  return `<div class="f"><label class="f" style="margin-bottom:6px"><span>Documentos <em>(PDF ou foto: nota, cupom, comprovante, garantia)</em></span></label>
+    <div class="grid2"><select class="in" name="arqCat" aria-label="Tipo do documento">${CAT_ARQ.map(c=>`<option${c==='Nota fiscal / cupom'?' selected':''}>${esc(c)}</option>`).join('')}</select>
+    <input class="in" type="file" name="arqNovo" accept="application/pdf,image/*" multiple></div>
+    <p class="note">Até 10 MB cada. Fica guardado junto deste lançamento, em Documentos.</p></div>`;
+}
+function docsCampoOk(f){ const fls=(f&&f.arqNovo)?[...f.arqNovo.files]:[]; if(fls.some(x=>x.size>10*1024*1024)){ toast('Algum arquivo passa de 10 MB'); return false; } return true; }
+function rotuloReg(r){ return r.tipo==='os' ? 'OS '+pad4(r.numero) : r.tipo==='recibo' ? 'Recibo '+pad4(r.numero) : 'Revisão de '+dataBR(r.data); }
+async function anexarAoRegistro(m, reg, f){
+  const fls=(f&&f.arqNovo)?[...f.arqNovo.files]:[]; if(!fls.length || !souAdmin()) return 0;
+  const novos=fls.map(fl=>({id:'a'+uid(), categoria:f.arqCat.value||'Outro', desc:`${rotuloReg(reg)} — ${fl.name.replace(/\.[a-z0-9]+$/i,'')}`, data:reg.data||hoje(), revisaoId:reg.id, nome:fl.name, tipo:fl.type||'application/pdf', ref:fl, criadoEm:Date.now()}));
+  const atual=await getOne('maquinas',m.id)||m;
+  await saveRecord('maquinas',{...atual, arquivos:[...(atual.arquivos||[]), ...novos]});
+  await loadMaquinas();
+  return novos.length;
+}
+function nDocsDe(m, r){ return (m.arquivos||[]).filter(a=>a.revisaoId===r.id && (souAdmin() || !CAT_FIN.includes(a.categoria))).length; }
 function formArquivo(m, regs, preRev){
   const oss=(regs||[]).filter(r=>r.tipo==='os'||r.tipo==='recibo'||r.tipo==='revisao'||!r.tipo);
   const body=abrir('Adicionar arquivo — '+m.nome, `
@@ -696,6 +715,7 @@ function formRevisao(m, r){
       <label class="f"><span>${medidorNome(m)} <em>(${unidade(m)==='h'?'horas':'km'})</em></span><input class="in" name="leitura" inputmode="decimal" placeholder="Ex.: ${unidade(m)==='h'?'12.540':'185.300'}" value="${r.leitura!=null?esc(String(r.leitura).replace('.',',')):''}"></label>
       <div class="f"><label class="f" style="margin-bottom:6px"><span>Foto do ${medidorNome(m).toLowerCase()}</span></label><div class="photo-pick" id="pMed"></div></div><br>
       <div class="f"><label class="f" style="margin-bottom:6px"><span>Fotos da máquina</span></label><div class="photo-pick" id="pMaq"></div></div><br>
+      ${docsCampoHTML()}
       <label class="f"><span>Mecânico</span><input class="in" name="mecanico" list="dlMec" placeholder="Nome do mecânico" value="${esc(r.mecanico||'')}"><datalist id="dlMec"></datalist></label>
       ${cadeadoFechado()?'':(!souAdmin()?`<p class="note">O custo é lançado pelo administrador.</p>`:`<label class="f"><span>Custo total (R$)</span><input class="in" name="custo" inputmode="decimal" placeholder="0,00" value="${r.custo?esc(Number(r.custo).toFixed(2).replace('.',',')):''}"></label>`)}
       <label class="f"><span>O que foi trocado / serviços <em>(um por linha)</em></span><textarea class="in" name="trocado" rows="4" placeholder="Ex.: Óleo do motor&#10;Filtro de óleo">${esc(r.trocado||'')}</textarea>
@@ -711,11 +731,13 @@ function formRevisao(m, r){
   body.querySelectorAll('.chip').forEach(c=>c.onclick=()=>{ const v=ta.value.replace(/\s+$/,''); ta.value=(v?v+'\n':'')+c.dataset.p; });
   $('#fRev',body).onsubmit=async(e)=>{
     e.preventDefault(); const f=e.target;
+    if(!docsCampoOk(f)) return;
     const obj = { ...r, id:r.id||uid(), maquinaId:m.id, data:f.data.value||hoje(), leitura:parseLeitura(f.leitura.value),
       fotoMedidor:pMed.get()[0]||null, fotosMaquina:pMaq.get(), mecanico:f.mecanico.value.trim(), custo:f.custo?parseValor(f.custo.value):null,
       trocado:f.trocado.value.trim(), observacoes:f.obs.value.trim(), criadoEm:r.criadoEm||Date.now(), atualizadoEm:Date.now() };
-    try{ await saveRecord('revisoes',obj); }catch(err){ alert('Erro ao salvar: '+err); return; }
-    fechar(); toast(ed?'Revisão atualizada ✔':'Revisão salva ✔'); await refresh();
+    let nDoc=0;
+    try{ await saveRecord('revisoes',obj); nDoc=await anexarAoRegistro(m,obj,f); }catch(err){ alert('Erro ao salvar: '+err); return; }
+    fechar(); toast((ed?'Revisão atualizada ✔':'Revisão salva ✔')+(nDoc?` · ${nDoc} documento${nDoc>1?'s':''} anexado${nDoc>1?'s':''}`:'')); await refresh();
   };
 }
 
@@ -743,9 +765,11 @@ function detalhe(m,r){
     ${r.observacoes?`<div class="block"><small>Observações</small>${esc(r.observacoes)}</div>`:''}
     <div class="stack">
       <button class="btn pri" id="bShare">📤 Compartilhar</button>
+      <button class="btn ghost" id="bDocsRev">📁 Documentos desta revisão${nDocsDe(m,r)?` (${nDocsDe(m,r)})`:''}</button>
       <div class="btn-row"><button class="btn ghost" id="bEdit">✎ Editar</button><button class="btn danger" id="bDel">🗑️ Excluir</button></div>
     </div>`);
   body.querySelectorAll('.gallery img').forEach(i=>i.onclick=()=>verFoto(i.src));
+  $('#bDocsRev',body).onclick=()=>listaArquivos(m, r);
   if(!podeLancar()) body.querySelector('#bEdit')?.closest('.btn-row')?.remove();
   else $('#bEdit',body).onclick=()=>formRevisao(m,r);
   if(!souAdmin()) body.querySelector('#bDel')?.remove();
@@ -844,6 +868,7 @@ async function formOS(m, r){
       <h3 class="sec">Fotos</h3>
       <div class="f"><label class="f" style="margin-bottom:6px"><span>Foto do ${medidorNome(m).toLowerCase()}</span></label><div class="photo-pick" id="pMed"></div></div><br>
       <div class="f"><label class="f" style="margin-bottom:6px"><span>Fotos do equipamento / serviço</span></label><div class="photo-pick" id="pMaq"></div></div>
+      ${souAdmin()?`<h3 class="sec">Documentos</h3>${docsCampoHTML()}`:''}
 
       <h3 class="sec">Assinaturas</h3>
       <label class="f" style="margin-bottom:6px"><span>Assinatura do mecânico</span></label>
@@ -901,6 +926,7 @@ async function formOS(m, r){
     e.preventDefault();
     if(!f.mecanico.value.trim()){ toast('Preencha o nome do mecânico'); f.mecanico.focus(); f.mecanico.scrollIntoView({block:'center'}); return; }
     if(sMec.vazio() && !confirm('A OS está sem a assinatura do mecânico. Salvar mesmo assim?')) return;
+    if(!docsCampoOk(f)) return;
     const pend=check.filter(c=>!c.st).length;
     if(pend && !confirm(`${pend} itens do checklist estão sem marcação. Salvar mesmo assim?`)) return;
     const tp=totais(), mo=parseValor(f.maoObra.value);
@@ -914,7 +940,7 @@ async function formOS(m, r){
       fotoMedidor:pMed.get()[0]||null, fotosMaquina:pMaq.get(),
       assinaturaMec:await sMec.get(), assinaturaResp:await sResp.get(),
       criadoEm:r.criadoEm||Date.now(), atualizadoEm:Date.now()};
-    try{ await saveRecord('revisoes',obj); if(!ed){ await put('meta',{k:'osSeq',v:numero}); if(window.Cloud) await Cloud.enqueue('meta','osSeq','put',Date.now()); } }catch(err){ alert('Erro ao salvar: '+err); return; }
+    try{ await saveRecord('revisoes',obj); if(!ed){ await put('meta',{k:'osSeq',v:numero}); if(window.Cloud) await Cloud.enqueue('meta','osSeq','put',Date.now()); } await anexarAoRegistro(m,obj,f); }catch(err){ alert('Erro ao salvar: '+err); return; }
     toast(ed?`OS ${pad4(numero)} atualizada ✔`:(souAdmin()?`OS ${pad4(numero)} salva ✔`:`OS ${pad4(numero)} enviada para aprovação ✔`),3500);
     await refresh(); detalheOS(m,obj);
   };
@@ -1301,10 +1327,12 @@ function detalheRecibo(m,r){
     <div class="stack">
       <button class="btn pri" id="bPDF">📄 Gerar PDF</button>
       <button class="btn dark" id="bShare">📤 Compartilhar resumo</button>
+      <button class="btn ghost" id="bDocsRec">📁 Documentos deste recibo${nDocsDe(m,r)?` (${nDocsDe(m,r)})`:''}</button>
       <div class="btn-row"><button class="btn ghost" id="bEdit">✎ Editar</button><button class="btn danger" id="bDel">🗑️ Excluir</button></div>
     </div>`);
   body.querySelectorAll('.gallery img').forEach(i=>i.onclick=()=>verFoto(i.src));
   $('#bPDF',body).onclick=()=>pdfRecibo(m,r);
+  $('#bDocsRec',body).onclick=()=>listaArquivos(m, r);
   $('#bShare',body).onclick=()=>compartilharTexto(resumoRecibo(m,r), 'Recibo '+pad4(r.numero));
   if(!podeLancar()) body.querySelector('#bEdit')?.closest('.btn-row')?.remove();
   else if(!souAdmin()) body.querySelector('#bDel')?.remove();
