@@ -1,6 +1,6 @@
 'use strict';
 /* BM Sistemas — Controle de Frota — PWA offline. Dados ficam no aparelho (IndexedDB). */
-const APP_VERSION = '3.9.0';
+const APP_VERSION = '3.9.1';
 const MAX_PX = 1280, JPEG_Q = 0.8;
 
 /* Categorias: definem campos (série x chassi/placa), itens de vencimento e checklist da OS */
@@ -709,10 +709,11 @@ function itemRev(m,r){
   const th = (r.fotosMaquina&&r.fotosMaquina[0]) || r.fotoMedidor;
   const os = r.tipo==='os';
   const nok = os ? (r.checklist||[]).filter(c=>c.st==='nok').length : 0;
-  const linha2 = os ? `${esc(r.mecanico||'—')} · ${statusOS(r)}${nok?` · ${nok} não OK`:''}` : esc(r.mecanico||'Sem mecânico');
+  const compra = !os && r.natureza==='compra';
+  const linha2 = os ? `${esc(r.mecanico||'—')} · ${statusOS(r)}${nok?` · ${nok} não OK`:''}` : compra ? esc(r.fornecedor||r.mecanico||'—') : esc(r.mecanico||'Sem mecânico');
   const linha3 = os ? esc(r.servicoSolicitado||(r.pecas||[]).map(p=>p.desc).filter(Boolean).join(', ')||'—') : esc((r.trocado||'').split('\n').filter(Boolean).join(', ')||'—');
   return `<button class="item" data-id="${esc(r.id)}">${th?`<img class="th" ${imgAttr(th)} alt="">`:`<div class="th ${os?'th-os':''}">${os?'OS':''}</div>`}
-    <div class="meta"><b>${os?`<span class="tag-os">OS ${pad4(r.numero)}</span> `:''}${dataBR(r.data)} · ${r.leitura!=null?num(r.leitura)+' '+unidade(m):'—'}</b>
+    <div class="meta"><b>${os?`<span class="tag-os">OS ${pad4(r.numero)}</span> `:compra?`<span class="tag-os rec">Compra</span> `:''}${dataBR(r.data)}${compra&&r.leitura==null?'':' · '+(r.leitura!=null?num(r.leitura)+' '+unidade(m):'—')}</b>
     <span>${linha2}</span><span>${linha3}</span></div>
     <div class="cost">${brlVis(r.custo)}</div></button>`;
 }
@@ -753,12 +754,14 @@ function formRevisao(m, r){
   const body = abrir(ed?'Editar revisão':'Nova revisão — '+m.nome, `
     <form id="fRev" autocomplete="off">
       ${cadeadoFechado()?avisoCadeadoHTML('bCadRev'):''}
+      <label class="f"><span>Tipo de lançamento</span><select class="in" name="natureza"><option value="">Revisão / serviço</option><option value="compra"${r.natureza==='compra'?' selected':''}>Compra de peça</option></select></label>
       <label class="f"><span>Data</span><input class="in" type="date" name="data" required value="${esc(r.data||hoje())}"></label>
       <label class="f"><span>${medidorNome(m)} <em>(${unidade(m)==='h'?'horas':'km'})</em></span><input class="in" name="leitura" inputmode="decimal" placeholder="Ex.: ${unidade(m)==='h'?'12.540':'185.300'}" value="${r.leitura!=null?esc(String(r.leitura).replace('.',',')):''}"></label>
       <div class="f"><label class="f" style="margin-bottom:6px"><span>Foto do ${medidorNome(m).toLowerCase()}</span></label><div class="photo-pick" id="pMed"></div></div><br>
       <div class="f"><label class="f" style="margin-bottom:6px"><span>Fotos da máquina</span></label><div class="photo-pick" id="pMaq"></div></div><br>
       ${docsCampoHTML()}
       <label class="f"><span>Mecânico</span><input class="in" name="mecanico" list="dlMec" placeholder="Nome do mecânico" value="${esc(r.mecanico||'')}"><datalist id="dlMec"></datalist></label>
+      <label class="f"><span>Fornecedor / loja <em>(opcional)</em></span><input class="in" name="fornecedor" placeholder="Onde foi comprado ou feito" value="${esc(r.fornecedor||'')}"></label>
       ${cadeadoFechado()?'':(!souAdmin()?`<p class="note">O custo é lançado pelo administrador.</p>`:`<label class="f"><span>Custo total (R$)</span><input class="in" name="custo" inputmode="decimal" placeholder="0,00" value="${r.custo?esc(Number(r.custo).toFixed(2).replace('.',',')):''}"></label>`)}
       <label class="f"><span>O que foi trocado / serviços <em>(um por linha)</em></span><textarea class="in" name="trocado" rows="4" placeholder="Ex.: Óleo do motor&#10;Filtro de óleo">${esc(r.trocado||'')}</textarea>
         <div class="chips">${PECAS.map(p=>`<button type="button" class="chip" data-p="${esc(p)}">＋ ${esc(p)}</button>`).join('')}</div></label>
@@ -776,6 +779,7 @@ function formRevisao(m, r){
     if(!docsCampoOk(f)) return;
     const obj = { ...r, id:r.id||uid(), maquinaId:m.id, data:f.data.value||hoje(), leitura:parseLeitura(f.leitura.value),
       fotoMedidor:pMed.get()[0]||null, fotosMaquina:pMaq.get(), mecanico:f.mecanico.value.trim(), custo:f.custo?parseValor(f.custo.value):null,
+      natureza:f.natureza.value, fornecedor:f.fornecedor.value.trim(),
       trocado:f.trocado.value.trim(), observacoes:f.obs.value.trim(), criadoEm:r.criadoEm||Date.now(), atualizadoEm:Date.now() };
     let nDoc=0;
     try{ await saveRecord('revisoes',obj); nDoc=await anexarAoRegistro(m,obj,f); }catch(err){ alert('Erro ao salvar: '+err); return; }
@@ -785,10 +789,11 @@ function formRevisao(m, r){
 
 /* ---------- detalhe ---------- */
 function resumoTexto(m,r){
-  const l=[`🔧 *Revisão — ${m.nome}*`, m.tipo?`${m.tipo}`:'', `📅 Data: ${dataBR(r.data)}`,
-    `⏱️ ${medidorNome(m)}: ${r.leitura!=null?num(r.leitura)+' '+unidade(m):'—'}`,
-    `👨‍🔧 Mecânico: ${r.mecanico||'—'}`, `💰 Custo: ${brlVis(r.custo)}`];
-  if(r.trocado) l.push('', '*Trocado / serviços:*', ...r.trocado.split('\n').filter(Boolean).map(x=>'• '+x));
+  const compra=r.natureza==='compra';
+  const l=[compra?`🛒 *Compra — ${m.nome}*`:`🔧 *Revisão — ${m.nome}*`, m.tipo?`${m.tipo}`:'', `📅 Data: ${dataBR(r.data)}`,
+    ...(compra&&r.leitura==null?[]:[`⏱️ ${medidorNome(m)}: ${r.leitura!=null?num(r.leitura)+' '+unidade(m):'—'}`]),
+    ...(compra&&!r.mecanico?[]:[`👨‍🔧 Mecânico: ${r.mecanico||'—'}`]), ...(r.fornecedor?[`🏪 Fornecedor: ${r.fornecedor}`]:[]), `💰 Custo: ${brlVis(r.custo)}`];
+  if(r.trocado) l.push('', compra?'*Comprado:*':'*Trocado / serviços:*', ...r.trocado.split('\n').filter(Boolean).map(x=>'• '+x));
   if(r.observacoes) l.push('', '*Obs.:* '+r.observacoes);
   return l.filter(x=>x!=='' || true).join('\n').replace(/\n{3,}/g,'\n\n');
 }
@@ -800,18 +805,21 @@ function detalhe(m,r){
     <dl class="kv">
       <div><dt>Data</dt><dd>${dataBR(r.data)}</dd></div>
       <div><dt>${medidorNome(m)}</dt><dd>${r.leitura!=null?num(r.leitura)+' '+unidade(m):'—'}</dd></div>
-      <div><dt>Mecânico</dt><dd>${esc(r.mecanico||'—')}</dd></div>
+      ${r.natureza==='compra'&&!r.mecanico?'':`<div><dt>Mecânico</dt><dd>${esc(r.mecanico||'—')}</dd></div>`}
+      ${r.fornecedor?`<div><dt>Fornecedor</dt><dd>${esc(r.fornecedor)}</dd></div>`:''}
       <div><dt>Custo</dt><dd>${brlVis(r.custo)}</dd></div>
     </dl>
-    <div class="block"><small>O que foi trocado / serviços</small>${esc(r.trocado||'—')}</div>
+    <div class="block"><small>${r.natureza==='compra'?'O que foi comprado':'O que foi trocado / serviços'}</small>${esc(r.trocado||'—')}</div>
     ${r.observacoes?`<div class="block"><small>Observações</small>${esc(r.observacoes)}</div>`:''}
     <div class="stack">
-      <button class="btn pri" id="bShare">📤 Compartilhar</button>
-      <button class="btn ghost" id="bDocsRev">📁 Documentos desta revisão${nDocsDe(m,r)?` (${nDocsDe(m,r)})`:''}</button>
+      <button class="btn pri" id="bPDFReg">📄 Gerar PDF</button>
+      <button class="btn dark" id="bShare">📤 Compartilhar</button>
+      <button class="btn ghost" id="bDocsRev">📁 Documentos ${r.natureza==='compra'?'desta compra':'desta revisão'}${nDocsDe(m,r)?` (${nDocsDe(m,r)})`:''}</button>
       <div class="btn-row"><button class="btn ghost" id="bEdit">✎ Editar</button><button class="btn danger" id="bDel">🗑️ Excluir</button></div>
     </div>`);
   body.querySelectorAll('.gallery img').forEach(i=>i.onclick=()=>verFoto(i.src));
   $('#bDocsRev',body).onclick=()=>listaArquivos(m, r);
+  $('#bPDFReg',body).onclick=()=>pdfRegistro(m,r);
   if(!podeLancar()) body.querySelector('#bEdit')?.closest('.btn-row')?.remove();
   else $('#bEdit',body).onclick=()=>formRevisao(m,r);
   if(!souAdmin()) body.querySelector('#bDel')?.remove();
@@ -1187,7 +1195,7 @@ async function imgData(src, maxPx=1100, fmt='image/jpeg'){
     return {data:c.toDataURL(fmt,0.85), w, h, fmt: fmt==='image/png'?'PNG':'JPEG'};
   }catch(e){ return null; }
 }
-const pdfTxt = (s)=> String(s??'').replace(/[—–]/g,'-').replace(/[•·]/g,'-').replace(/[“”]/g,'"').replace(/[‘’]/g,"'").replace(/[^\x00-\xFF\n]/g,'');
+const pdfTxt = (s)=> String(s??'').replace(/[—–−]/g,'-').replace(/…/g,'...').replace(/[•·]/g,'-').replace(/[“”]/g,'"').replace(/[‘’]/g,"'").replace(/[^\x00-\xFF\n]/g,'');
 function brlPDF(n){ return valoresVisiveis() ? pdfTxt(brl(n)).replace(/\u00a0/g,' ') : 'R$ ****'; }
 
 /* Estilo do PDF: 'cor' (tela, WhatsApp) ou 'branco' (impressão: fundo branco, sem áreas pintadas).
@@ -1224,7 +1232,7 @@ function pdfCabecalho(doc, P, k, o){
     doc.setFontSize(t.f1*k); doc.text('BM Sistemas',x+s+4,y0+s*0.5);
     doc.setFont('helvetica','normal'); doc.setFontSize(t.f2*k); doc.setTextColor(...P.GR); doc.text(pdfTxt(o.sub),x+s+4,y0+s*0.86);
     doc.setTextColor(0,0,0); doc.setFont('helvetica','bold'); doc.setFontSize(t.f3*k); doc.text(pdfTxt(o.titulo),W-M,y0+s*0.36,{align:'right'});
-    doc.setFontSize(t.f4*k); doc.text('Nº '+pad4(o.numero),W-M,y0+s*0.97,{align:'right'});
+    doc.setFontSize(t.f4*k); doc.text(pdfTxt(o.destaque||'Nº '+pad4(o.numero)),W-M,y0+s*0.97,{align:'right'});
     const yl=y0+s+2.2; doc.setLineWidth(0.5); doc.line(M,yl,W-M,yl);
     return yl+3.8;
   }
@@ -1234,7 +1242,7 @@ function pdfCabecalho(doc, P, k, o){
   doc.setTextColor(255,255,255); doc.setFont('helvetica','bold'); doc.setFontSize(t.f1*k); doc.text('BM Sistemas',M+s+4,hb*0.48);
   doc.setFont('helvetica','normal'); doc.setFontSize(t.f2*k); doc.setTextColor(203,213,225); doc.text(pdfTxt(o.sub),M+s+4,hb*0.7);
   doc.setTextColor(255,255,255); doc.setFont('helvetica','bold'); doc.setFontSize(t.f3*k); doc.text(pdfTxt(o.titulo),W-M,hb*0.41,{align:'right'});
-  doc.setTextColor(...P.AMB); doc.setFontSize(t.f4*k); doc.text('Nº '+pad4(o.numero),W-M,hb*0.76,{align:'right'});
+  doc.setTextColor(...P.AMB); doc.setFontSize(t.f4*k); doc.text(pdfTxt(o.destaque||'Nº '+pad4(o.numero)),W-M,hb*0.76,{align:'right'});
   return hb+fio+4;
 }
 
@@ -1373,12 +1381,12 @@ function desenharOS(doc, m, r, img, P, k){
   const gs=5, sw=(CW-2*gs)/3;
   const adm=[r.aprovadoEm?'Aprovada em '+dtBR(r.aprovadoEm):'AGUARDANDO APROVAÇÃO', (r.assinadoNome?r.assinadoNome+' - ':'')+'Administrador',
     r.assinaturaTipo==='pin'?'assinado digitalmente (PIN), código '+(r.assinaturaCodigo||''):''];
-  [[img.sMec, r.mecanico||'________________________', 'Mecânico responsável', r.assinaturaMecTipo==='adm-pin'?'confirmado pelo administrador (PIN), código '+(r.assinaturaMecCodigo||''):''], [img.sResp, r.responsavel||'________________________', 'Responsável / cliente', ''], [img.sAdm, ...adm]].forEach(([s,nome,papel,extra],j)=>{
+  [[img.sMec, r.mecanico||'', 'Mecânico responsável', r.assinaturaMecTipo==='adm-pin'?'confirmado pelo administrador (PIN), código '+(r.assinaturaMecCodigo||''):''], [img.sResp, r.responsavel||'', 'Responsável / cliente', ''], [img.sAdm, ...adm]].forEach(([s,nome,papel,extra],j)=>{
     const x=M+j*(sw+gs), yl=y+bx+1;
     if(s){ const q=Math.min(sw/s.w, bx/s.h), w=s.w*q, h=s.h*q; doc.addImage(s.data,s.fmt,x+(sw-w)/2,y+(bx-h),w,h); }
     doc.setDrawColor(...P.TXT); doc.setLineWidth(0.3); doc.line(x,yl,x+sw,yl);
     const linha=(t,tam,dy)=>{ t=pdfTxt(t); let f=fs(tam); doc.setFontSize(f); while(doc.getTextWidth(t)>sw && f>5){ f-=0.25; doc.setFontSize(f); } doc.text(t,x+sw/2,yl+dy*k,{align:'center'}); };
-    doc.setFont('helvetica','bold'); doc.setTextColor(...P.TXT); linha(nome,8.5,3.6);
+    doc.setFont('helvetica','bold'); doc.setTextColor(...P.TXT); if(nome) linha(nome,8.5,3.6);
     doc.setFont('helvetica','normal'); doc.setTextColor(...P.GR); linha(papel,7.5,6.9);
     if(extra) linha(extra,7,9.9);
   });
@@ -1411,6 +1419,106 @@ async function pdfOS(m,r){
   const podeShare = navigator.canShare && navigator.canShare({files:[file]});
   if(!podeShare) $('#pShare',body).hidden=true;
   $('#pShare',body).onclick=async()=>{ try{ await navigator.share({files:[file], title:`OS ${pad4(r.numero)} — ${m.nome}`}); }catch(e){ if(e.name!=='AbortError') toast('Não foi possível compartilhar'); } };
+}
+
+/* ---------- PDF do lançamento simples (revisão / serviço ou compra de peça) ----------
+ * Mesmo padrão da OS: uma página, foto e dados do equipamento, estilo colorido ou fundo branco. */
+async function montarPDFRegistro(m, r, opts){
+  r=recVis(r);
+  const P=pdfPaleta((opts&&opts.estilo)||pdfEstilo());
+  const jsPDF = await ensurePDF();
+  const [logo, foto, fMed] = await Promise.all([imgData('icons/icon-192.png',192,'image/png'), imgData(m.foto,900), imgData(r.fotoMedidor,900)]);
+  const fotosMaq = (await Promise.all((r.fotosMaquina||[]).slice(0,6).map(b=>imgData(b,900)))).filter(Boolean);
+  const img={logo, foto, fMed, fotosMaq};
+  const novo=()=>new jsPDF({unit:'mm', format:'a4', compress:true});
+  let doc=null;
+  for(const k of [1.12, 1.06, 1, 0.94, 0.88, 0.82, 0.78]){ const d=desenharRegistro(novo(), m, r, img, P, k); if(d.getNumberOfPages()===1){ doc=d; break; } }
+  if(!doc) doc=desenharRegistro(novo(), m, r, img, P, 1);
+  return doc.output('blob');
+}
+function desenharRegistro(doc, m, r, img, P, k){
+  const W=210, H=297, M=10, CW=W-2*M;
+  const veic=isVeic(m), u=unidade(m), compra=r.natureza==='compra';
+  const fs=(n)=>n*k, T=(s)=>pdfTxt(s||'-');
+  const mg={left:M, right:M, top:12, bottom:13}, fimPag=H-mg.bottom;
+  const base={fontSize:fs(8), cellPadding:1.2*k, lineColor:P.LIN, lineWidth:0.2, textColor:P.TXT, valign:'middle', overflow:'linebreak'};
+  const cab={...P.CAB, fontSize:fs(8)}, rot={fontStyle:'bold', fillColor:P.ROT};
+  const titulo=compra?'DESPESA DE COMPRA':'REGISTRO DE REVISÃO';
+
+  let y=pdfCabecalho(doc, P, k, {M, logo:img.logo, sub:'Controle de Frota - Oficina e Manutenção', titulo, destaque:dataBR(r.data)});
+
+  // Equipamento e dados do lançamento: foto à esquerda, tabela à direita
+  const bw=46*k, tx=img.foto ? M+bw+3 : M;
+  const linhas = [
+    veic ? ['Equipamento',T(m.nome),'Placa',T(m.placa)] : ['Equipamento',{content:T(m.nome),colSpan:3}],
+    ['Modelo / tipo',{content:T(m.tipo||CATS[m.categoria]?.nome),colSpan:3}],
+    [veic?'Chassi':'Nº de série',T(veic?m.chassi:m.serie),'Ano',T(m.ano)],
+    ['Data',T(dataBR(r.data)),medidorNome(m),r.leitura!=null ? num(r.leitura)+' '+u : '-']];
+  if(r.fornecedor || compra) linhas.push(['Fornecedor',{content:T(r.fornecedor),colSpan:3}]);
+  if(r.mecanico || !compra) linhas.push(['Mecânico',{content:T(r.mecanico),colSpan:3}]);
+  doc.autoTable({startY:y, margin:{...mg, left:tx}, theme:'grid', body:linhas, styles:base,
+    columnStyles:{0:{...rot, cellWidth:25*k}, 2:{...rot, cellWidth:20*k}, 3:{cellWidth:38*k}}});
+  const fimTab=doc.lastAutoTable.finalY, bh=Math.max(fimTab-y, img.foto?bw*0.62:0);
+  if(img.foto){
+    doc.setDrawColor(...P.LIN); doc.setLineWidth(0.2);
+    if(P.br) doc.rect(M,y,bw,bh,'S'); else { doc.setFillColor(243,244,246); doc.rect(M,y,bw,bh,'FD'); }
+    const q=Math.min((bw-1)/img.foto.w,(bh-1)/img.foto.h), w=img.foto.w*q, h=img.foto.h*q; doc.addImage(img.foto.data,'JPEG',M+(bw-w)/2,y+(bh-h)/2,w,h); }
+  y+=bh+3*k;
+
+  // O que foi comprado / trocado, com o custo total
+  const itens=String(r.trocado||'').split('\n').map(x=>x.trim()).filter(Boolean);
+  doc.autoTable({startY:y, margin:mg, theme:'grid', rowPageBreak:'avoid',
+    head:[[compra?'O QUE FOI COMPRADO':'O QUE FOI TROCADO / SERVIÇOS']],
+    body: itens.length ? itens.map(t=>[pdfTxt(t)]) : [[{content:'Nada descrito', styles:{textColor:P.GR}}]],
+    styles:{...base, cellPadding:1.4*k}, headStyles:cab});
+  doc.autoTable({startY:doc.lastAutoTable.finalY, margin:mg, theme:'grid', body:[['CUSTO TOTAL', brlPDF(r.custo)]],
+    styles:{...base, ...P.PE, fontSize:fs(9), cellPadding:1.4*k, halign:'right'}, columnStyles:{1:{cellWidth:40}}});
+  y=doc.lastAutoTable.finalY+3*k;
+
+  const ob=String(r.observacoes||'').trim();
+  if(ob){ doc.autoTable({startY:y, margin:mg, theme:'grid', head:[['OBSERVAÇÕES']], body:[[pdfTxt(ob)]], rowPageBreak:'avoid',
+    styles:{...base, cellPadding:1.4*k, valign:'top'}, headStyles:cab}); y=doc.lastAutoTable.finalY+3*k; }
+
+  // Fotos
+  const fts=[...(img.fMed?[{i:img.fMed,c:'Foto do '+medidorNome(m).toLowerCase()}]:[]), ...img.fotosMaq.map((i,j)=>({i,c:'Foto '+(j+1)}))];
+  if(fts.length){
+    const nc=fts.length<=3?3:4, gf=3, cw=(CW-gf*(nc-1))/nc, ch=(nc===3?40:31)*k;
+    if(y+4.5+ch+5>fimPag){ doc.addPage(); y=mg.top; }
+    doc.setFont('helvetica','bold'); doc.setFontSize(fs(8)); doc.setTextColor(...P.NAVY); doc.text('FOTOS',M,y+3); y+=4.5;
+    fts.forEach((f,j)=>{ const col=j%nc; if(col===0 && j>0){ y+=ch+6; if(y+ch+5>fimPag){ doc.addPage(); y=mg.top; } }
+      const x=M+col*(cw+gf);
+      if(P.br){ doc.setDrawColor(...P.LIN); doc.setLineWidth(0.2); doc.rect(x,y,cw,ch,'S'); } else { doc.setFillColor(243,244,246); doc.rect(x,y,cw,ch,'F'); }
+      const q=Math.min(cw/f.i.w, ch/f.i.h), w=f.i.w*q, h=f.i.h*q; doc.addImage(f.i.data,'JPEG',x+(cw-w)/2,y+(ch-h)/2,w,h);
+      doc.setFont('helvetica','normal'); doc.setFontSize(fs(7)); doc.setTextColor(...P.GR); doc.text(pdfTxt(f.c),x+cw/2,y+ch+3,{align:'center'}); });
+  }
+
+  // Rodapé
+  const n=doc.getNumberOfPages(), ger=new Date().toLocaleString('pt-BR');
+  for(let i=1;i<=n;i++){ doc.setPage(i); doc.setDrawColor(...(P.br?P.LIN:[229,231,235])); doc.setLineWidth(0.3); doc.line(M,H-9.5,W-M,H-9.5);
+    doc.setFont('helvetica','normal'); doc.setFontSize(7); doc.setTextColor(...P.GR);
+    doc.text(pdfTxt(`BM Sistemas - Controle de Frota - ${compra?'Despesa de compra':'Revisão'} de ${dataBR(r.data)} - ${m.nome}`),M,H-6);
+    doc.text(`Gerado em ${pdfTxt(ger)} - Página ${i}/${n}`,W-M,H-6,{align:'right'}); }
+  return doc;
+}
+async function pdfRegistro(m,r){
+  toast('Gerando PDF…',4000);
+  const estilo=pdfEstilo(), compra=r.natureza==='compra';
+  let blob; try{ blob=await montarPDFRegistro(m,r,{estilo}); }catch(e){ alert('Não foi possível gerar o PDF: '+(e.message||e)); return; }
+  const nome=`${compra?'Compra':'Revisao'}-${r.data||hoje()}-${m.nome.replace(/[^\w-]+/g,'-')}.pdf`;
+  const file=new File([blob],nome,{type:'application/pdf'}), url=URL.createObjectURL(blob); $('#toast').hidden=true;
+  const body=abrir(`PDF da ${compra?'compra':'revisão'} de ${dataBR(r.data)}`, `
+    ${pdfEstiloHTML(estilo)}
+    <div class="block pdf-ok"><b>📄 ${esc(nome)}</b><br><small>${(blob.size/1024).toFixed(0)} KB · A4 · ${estilo==='branco'?'fundo branco':'colorido'} · pronto para imprimir ou enviar</small></div>
+    <div class="stack">
+      <button class="btn pri" id="pShare">📤 Compartilhar PDF (WhatsApp, e-mail…)</button>
+      <a class="btn dark" id="pDown" href="${url}" download="${esc(nome)}">⬇️ Baixar PDF</a>
+      <a class="btn ghost" id="pOpen" href="${url}" target="_blank" rel="noopener">🖨️ Abrir para imprimir</a>
+      <button class="btn ghost" id="pVoltar">Voltar</button>
+    </div>`);
+  pdfEstiloLigar(body, ()=>pdfRegistro(m,r));
+  $('#pVoltar',body).onclick=()=>detalhe(m,r);
+  if(!(navigator.canShare && navigator.canShare({files:[file]}))) $('#pShare',body).hidden=true;
+  $('#pShare',body).onclick=async()=>{ try{ await navigator.share({files:[file], title:`${compra?'Compra':'Revisão'} — ${m.nome}`}); }catch(e){ if(e.name!=='AbortError') toast('Não foi possível compartilhar'); } };
 }
 
 /* ---------- Recibo de pagamento (assinatura + PDF, igual à OS) ----------

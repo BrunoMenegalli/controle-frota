@@ -54,6 +54,12 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 - **Assistente:** lança e corrige equipamentos, documentos, revisões, OS, recibos, compras e saídas. Não vê custos, não finaliza OS, não altera OS finalizada e não exclui nada.
 - Regras no banco em `supabase/papel-assistente.sql` (já aplicado). Em **Gerenciar acessos** dá para liberar como Membro ou Assistente.
 
+## v3.9.1 — Compra de peça no equipamento e PDF do lançamento simples
+
+- **Compra de peça**: o lançamento simples (o da "Nova revisão") ganhou o campo **Tipo de lançamento** — *Revisão / serviço* ou *Compra de peça* — e o campo **Fornecedor / loja**. A compra aparece no histórico do equipamento com a etiqueta **Compra** e o fornecedor, e entra no total gasto como os outros lançamentos.
+- **PDF do lançamento simples**: botão **📄 Gerar PDF** na revisão e na compra, no mesmo padrão da OS: uma página, foto e dados do equipamento, o que foi comprado ou trocado, custo total e observações, em **fundo branco** ou **colorido**. O título sai como *Despesa de compra* ou *Registro de revisão*, com a data.
+- PDF: o sinal de menos (−) e as reticências (…) sumiam do texto; agora saem como "-" e "...". Sem nome de mecânico ou de responsável, fica só a linha para assinar.
+
 ## v3.9.0 — PDF da OS em uma página, fundo branco para impressão e mecânico confirmado com PIN
 
 - **OS em uma página**: o PDF foi reorganizado para caber em uma folha A4. Os dados do equipamento e da OS ficam juntos ao lado da foto, o checklist vai em duas colunas, os totais em uma linha, o serviço executado e as observações lado a lado, e as três assinaturas (mecânico, responsável e administrador) na mesma linha. Quando a OS é grande o texto diminui sozinho; só passa para a segunda página se nem assim couber (muitas fotos ou muitas peças).
