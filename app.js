@@ -1,6 +1,6 @@
 'use strict';
 /* BM Sistemas — Controle de Frota — PWA offline. Dados ficam no aparelho (IndexedDB). */
-const APP_VERSION = '3.12.0';
+const APP_VERSION = '3.13.0';
 const MAX_PX = 1280, JPEG_Q = 0.8;
 
 /* Categorias: definem campos (série x chassi/placa), itens de vencimento e checklist da OS */
@@ -374,6 +374,7 @@ function renderTabs(){
     + `<button class="tab nav" data-id="__docs" aria-selected="${atual==='__docs'}">📄 Documentos</button>`
     + `<button class="tab nav" data-id="__fab" aria-selected="${atual==='__fab'}">🏭 Fábrica</button>`
     + `<button class="tab nav" data-id="__almox" aria-selected="${atual==='__almox'}">📦 Almoxarifado</button>`
+    + (souAdmin()?`<button class="tab nav" data-id="__vendas" aria-selected="${atual==='__vendas'}">💰 Vendas</button>`:'')
     + maquinas.filter(m=>!isAlmox(m) && situacaoDe(m)!=='vendido' && (!isFab(m) || m.id===atual)).map(m=>`<button class="tab" role="tab" data-id="${esc(m.id)}" aria-selected="${m.id===atual}">${m.foto?`<img ${imgAttr(m.foto)} alt="">`:''}${esc(m.nome)}${badgeHTML(m.id)}</button>`).join('')
     + (podeLancar()?`<button class="tab add" id="tabAdd">＋ Novo</button>`:'');
   el.querySelectorAll('.tab[data-id]').forEach(b=>b.onclick=()=>selecionar(b.dataset.id));
@@ -391,6 +392,7 @@ async function renderMain(){
   if(atual==='__docs') return renderDocumentos();
   if(atual==='__fab') return renderFabrica();
   if(atual==='__almox') return renderAlmox();
+  if(atual==='__vendas') return renderVendas();
   const m = maquinas.find(x=>x.id===atual);
   if(!m) return renderHome();
   return renderMaquina(m);
@@ -538,8 +540,9 @@ function formCrlv(m, d){
     await saveRecord('maquinas',{...atual, docs}); fechar(); toast('CRLV atualizado ✔'); await loadMaquinas(); await calcAlertas(); selecionar(m.id);
   };
 }
-const CAT_ARQ=['Comprovante de pagamento','Nota fiscal / cupom','Recibo','Orçamento / laudo','Garantia / certificado','Documento do veículo','Outro'];
-const CAT_FIN=['Comprovante de pagamento','Nota fiscal / cupom','Recibo','Orçamento / laudo'];
+const CAT_VENDA='Venda (proposta / contrato)';
+const CAT_ARQ=['Comprovante de pagamento','Nota fiscal / cupom','Recibo','Orçamento / laudo',CAT_VENDA,'Garantia / certificado','Documento do veículo','Outro'];
+const CAT_FIN=['Comprovante de pagamento','Nota fiscal / cupom','Recibo','Orçamento / laudo',CAT_VENDA];
 function arquivosDe(m, regs){
   const out=[];
   (m.arquivos||[]).forEach(a=>out.push({src:'arq', id:a.id, titulo:a.desc||a.categoria||'Arquivo', cat:a.categoria||'Outro', data:a.data||'', ref:a.ref, nome:a.nome, tipo:a.tipo, revisaoId:a.revisaoId}));
@@ -553,7 +556,7 @@ async function listaArquivos(m, osRef){
   let titulo='Documentos — '+m.nome;
   if(osRef){
     const daOS=arqs.filter(a=>a.revisaoId===osRef.id);
-    titulo = osRef.tipo==='os' ? `Documentos da OS ${pad4(osRef.numero)}` : osRef.tipo==='recibo' ? `Documentos do recibo ${pad4(osRef.numero)}` : `Documentos da revisão de ${dataBR(osRef.data)}`;
+    titulo = osRef.tipo==='os' ? `Documentos da OS ${pad4(osRef.numero)}` : osRef.tipo==='recibo' ? `Documentos do recibo ${pad4(osRef.numero)}` : osRef.tipo==='venda' ? `Documentos da venda de ${dataBR(osRef.data)}` : `Documentos da revisão de ${dataBR(osRef.data)}`;
     const resto=arqs.filter(a=>a.revisaoId!==osRef.id);
     arqs=[...daOS, ...resto.map(a=>({...a, outro:true}))];
   }
@@ -561,21 +564,22 @@ async function listaArquivos(m, osRef){
     <div class="meta"><b>${esc(a.titulo)}</b><span>${esc(a.cat)}${a.data?' · '+dataBR(a.data):''}${a.outro?' · do veículo':''}</span></div></button>`;
   const body=abrir(titulo, `
     <div class="list">${arqs.length?arqs.map(linha).join(''):`<div class="empty">Nenhum documento anexado${souAdmin()?' ainda.':'.'}</div>`}</div>
-    ${souAdmin()?`<button class="btn ghost mt8" id="laAdd">＋ Anexar documento${osRef?(osRef.tipo==='os'?' a esta OS':osRef.tipo==='recibo'?' a este recibo':' a esta revisão'):''}</button>`:''}
-    <p class="note">Garantias, documentos do veículo e certificados aparecem para a equipe. Comprovantes de pagamento, notas, recibos e orçamentos aparecem só para o administrador.</p>`);
+    ${souAdmin()?`<button class="btn ghost mt8" id="laAdd">＋ Anexar documento${osRef?(osRef.tipo==='os'?' a esta OS':osRef.tipo==='recibo'?' a este recibo':osRef.tipo==='venda'?' a esta venda':' a esta revisão'):''}</button>`:''}
+    <p class="note">Garantias, documentos do veículo e certificados aparecem para a equipe. Comprovantes de pagamento, notas, recibos, orçamentos e documentos de venda aparecem só para o administrador.</p>`);
   body.querySelectorAll('[data-la]').forEach(b=>b.onclick=()=>{ const a=arqs[+b.dataset.la]; if(a) abrirArquivo(a.ref, a.nome, a.tipo, a.titulo+' — '+m.nome, `${a.cat}-${m.nome}-${a.data||''}`); });
   const add=$('#laAdd',body); if(add) add.onclick=()=>formArquivo(m, regs, osRef&&osRef.id);
 }
 /* Campo "Documentos (PDF ou foto)" dentro da OS e da revisão. Só o administrador anexa, como no restante do app. */
-function docsCampoHTML(){
+function docsCampoHTML(catPadrao){
   if(!souAdmin()) return '';
+  const catSel=catPadrao||'Nota fiscal / cupom';
   return `<div class="f"><label class="f" style="margin-bottom:6px"><span>Documentos <em>(PDF ou foto: nota, cupom, comprovante, garantia)</em></span></label>
-    <div class="grid2"><select class="in" name="arqCat" aria-label="Tipo do documento">${CAT_ARQ.map(c=>`<option${c==='Nota fiscal / cupom'?' selected':''}>${esc(c)}</option>`).join('')}</select>
+    <div class="grid2"><select class="in" name="arqCat" aria-label="Tipo do documento">${CAT_ARQ.map(c=>`<option${c===catSel?' selected':''}>${esc(c)}</option>`).join('')}</select>
     <input class="in" type="file" name="arqNovo" accept="application/pdf,image/*" multiple></div>
     <p class="note">Até 10 MB cada. Fica guardado junto deste lançamento, em Documentos.</p></div>`;
 }
 function docsCampoOk(f){ const fls=(f&&f.arqNovo)?[...f.arqNovo.files]:[]; if(fls.some(x=>x.size>10*1024*1024)){ toast('Algum arquivo passa de 10 MB'); return false; } return true; }
-function rotuloReg(r){ return r.tipo==='os' ? 'OS '+pad4(r.numero) : r.tipo==='recibo' ? 'Recibo '+pad4(r.numero) : 'Revisão de '+dataBR(r.data); }
+function rotuloReg(r){ return r.tipo==='os' ? 'OS '+pad4(r.numero) : r.tipo==='recibo' ? 'Recibo '+pad4(r.numero) : r.tipo==='venda' ? 'Venda de '+dataBR(r.data) : 'Revisão de '+dataBR(r.data); }
 async function anexarAoRegistro(m, reg, f){
   const fls=(f&&f.arqNovo)?[...f.arqNovo.files]:[]; if(!fls.length || !souAdmin()) return 0;
   const novos=fls.map(fl=>({id:'a'+uid(), categoria:f.arqCat.value||'Outro', desc:`${rotuloReg(reg)} — ${fl.name.replace(/\.[a-z0-9]+$/i,'')}`, data:reg.data||hoje(), revisaoId:reg.id, nome:fl.name, tipo:fl.type||'application/pdf', ref:fl, criadoEm:Date.now()}));
@@ -586,16 +590,17 @@ async function anexarAoRegistro(m, reg, f){
 }
 function nDocsDe(m, r){ return (m.arquivos||[]).filter(a=>a.revisaoId===r.id && (souAdmin() || !CAT_FIN.includes(a.categoria))).length; }
 function formArquivo(m, regs, preRev){
-  const oss=(regs||[]).filter(r=>r.tipo==='os'||r.tipo==='recibo'||r.tipo==='revisao'||!r.tipo);
+  const oss=(regs||[]).filter(r=>r.tipo==='os'||r.tipo==='recibo'||r.tipo==='venda'||r.tipo==='revisao'||!r.tipo);
+  const preVenda=oss.some(r=>r.id===preRev && r.tipo==='venda');
   const body=abrir('Adicionar arquivo — '+m.nome, `
     <form id="fArq" class="stack">
-      <label class="f"><span>Tipo</span><select class="in" name="cat">${CAT_ARQ.map(c=>`<option>${esc(c)}</option>`).join('')}</select></label>
+      <label class="f"><span>Tipo</span><select class="in" name="cat">${CAT_ARQ.map(c=>`<option${preVenda&&c===CAT_VENDA?' selected':''}>${esc(c)}</option>`).join('')}</select></label>
       <label class="f"><span>Descrição</span><input class="in" name="desc" placeholder="Ex.: PIX para-brisa — Globo Parabrisas"></label>
       <label class="f"><span>Data</span><input class="in" type="date" name="data" value="${hoje()}"></label>
-      <label class="f"><span>Vincular a (opcional)</span><select class="in" name="rev"><option value="">— nenhum —</option>${oss.map(r=>`<option value="${esc(r.id)}"${preRev===r.id?' selected':''}>${r.tipo==='os'?'OS '+pad4(r.numero):r.tipo==='recibo'?'Recibo '+pad4(r.numero):'Revisão'} · ${dataBR(r.data)}</option>`).join('')}</select></label>
+      <label class="f"><span>Vincular a (opcional)</span><select class="in" name="rev"><option value="">— nenhum —</option>${oss.map(r=>`<option value="${esc(r.id)}"${preRev===r.id?' selected':''}>${r.tipo==='os'?'OS '+pad4(r.numero):r.tipo==='recibo'?'Recibo '+pad4(r.numero):r.tipo==='venda'?'Venda':'Revisão'} · ${dataBR(r.data)}</option>`).join('')}</select></label>
       <label class="f"><span>Arquivo(s) — PDF ou foto, até 10 MB cada</span><input class="in" type="file" name="arq" accept="application/pdf,image/*" multiple required></label>
       <button class="btn pri" type="submit">💾 Salvar arquivo</button>
-      <p class="note">Fica guardado no equipamento para consulta e reimpressão. Comprovantes, notas, recibos e orçamentos: só o administrador vê. Garantias, documentos e outros: o assistente também vê (sem alterar).</p>
+      <p class="note">Fica guardado no equipamento para consulta e reimpressão. Comprovantes, notas, recibos, orçamentos e documentos de venda: só o administrador vê. Garantias, documentos e outros: o assistente também vê (sem alterar).</p>
     </form>`);
   $('#fArq',body).onsubmit=async e=>{
     e.preventDefault(); const f=e.target; const fls=[...f.arq.files]; if(!fls.length) return;
@@ -641,12 +646,12 @@ function renderAlertas(){
 
 async function renderMaquina(m){
   const main=$('#main');
-  const regs = (await revsOf(m.id)).map(recVis).sort((a,b)=> (b.data||'').localeCompare(a.data||'') || (b.criadoEm||0)-(a.criadoEm||0));
+  const regs = (await revsOf(m.id)).map(recVis).filter(r=>souAdmin()||!isVenda(r)).sort((a,b)=> (b.data||'').localeCompare(a.data||'') || (b.criadoEm||0)-(a.criadoEm||0));
   const total = regs.reduce((s,r)=>s+(Number(r.custo)||0),0);
   const leit = leituraAtual(m, regs);
   const veic = isVeic(m);
   const docs = (m.docs||[]).map(d=>({d, s:statusDoc(d,m,leit)}));
-  const nOS = regs.filter(r=>r.tipo==='os').length, nRec = regs.filter(r=>r.tipo==='recibo').length;
+  const nOS = regs.filter(r=>r.tipo==='os').length, nRec = regs.filter(r=>r.tipo==='recibo').length, nVen = regs.filter(isVenda).length;
   const verArq = souAdmin() || podeLancar();
   const arqs = verArq ? arquivosDe(m, regs).filter(a=>souAdmin() || !CAT_FIN.includes(a.cat)) : [];
   let totalAcum=null;
@@ -660,11 +665,12 @@ async function renderMaquina(m){
       <p class="desc">${esc(m.descricao||'')}</p>
       <div class="stats">
         <div class="stat"><small>Total gasto</small><b>${valoresVisiveis()?brl(total):(totalAcum!=null?brl(totalAcum):'R$ ****')}</b></div>
-        <div class="stat"><small>OS / revisões</small><b>${regs.length}</b></div>
+        <div class="stat"><small>OS / revisões</small><b>${regs.length-nVen}</b></div>
         <div class="stat"><small>${medidorNome(m)} atual</small><b>${leit!=null?num(leit)+' '+unidade(m):'—'}</b></div>
       </div>
       <button class="btn pri" id="bOS">📋 Nova Ordem de Serviço</button>
       ${podeLancar()?`<button class="btn dark mt8" id="bRecibo">🧾 Novo recibo de pagamento</button>
+      ${souAdmin()?`<button class="btn ghost mt8" id="bVenda">💰 Nova venda (produto ou máquina)</button>`:''}
       <button class="btn ghost mt8" id="bDocsArq">📁 Documentos anexados (garantias e comprovantes)</button>
       <button class="btn ghost mt8" id="bEtqM">🏷️ Etiqueta de próxima revisão</button>
       <button class="btn ghost mt8" id="bNova">＋ Registro rápido de revisão</button>`:`<p class="note">Você pode abrir Ordens de Serviço. Depois de lançada, a OS só pode ser alterada e finalizada pelo administrador.</p>`}
@@ -684,7 +690,7 @@ async function renderMaquina(m){
       ${verArq?`<h3 class="sec">📁 Arquivos${souAdmin()?' e comprovantes <button class="lnk" id="bArqAdd">＋ adicionar</button>':''}</h3>
       <div class="list" id="arqs">${arqs.length?arqs.map((a,i)=>`<button class="item" data-arq="${i}"><div class="th th-os">${/pdf/.test(a.tipo||'')?'📄':'🖼️'}</div>
         <div class="meta"><b>${esc(a.titulo)}</b><span>${esc(a.cat)}${a.data?' · '+dataBR(a.data):''}${a.revisaoId&&a.src==='arq'?' · vinculado':''}</span></div></button>`).join(''):`<div class="empty">${souAdmin()?'Nenhum arquivo. Toque em <b>＋ adicionar</b> para guardar comprovantes, notas e recibos.':'Nenhum arquivo.'}</div>`}</div>`:''}
-      <h3 class="sec">Histórico ${nOS?`· ${nOS} OS`:''}${nRec?` · ${nRec} recibo${nRec>1?'s':''}`:''}</h3>
+      <h3 class="sec">Histórico ${nOS?`· ${nOS} OS`:''}${nRec?` · ${nRec} recibo${nRec>1?'s':''}`:''}${nVen?` · ${nVen} venda${nVen>1?'s':''}`:''}</h3>
       <div class="list" id="hist">${regs.length?regs.map(r=>itemRev(m,r)).join(''):`<div class="empty">Nenhum registro ainda.<br>Toque em <b>Nova Ordem de Serviço</b> para começar.</div>`}</div>
       ${m.credito?`<p class="credit-line">Foto: ${esc(m.credito.autor)} — ${esc(m.credito.licenca)}${m.credito.obs?' · '+esc(m.credito.obs):''}</p>`:''}
     </div></div></div>`;
@@ -697,10 +703,11 @@ async function renderMaquina(m){
         a.src==='arq' && souAdmin() ? async()=>{ const atual=await getOne('maquinas',m.id)||m; await saveRecord('maquinas',{...atual, arquivos:(atual.arquivos||[]).filter(x=>x.id!==a.id)}); fechar(); toast('Arquivo removido'); await loadMaquinas(); selecionar(m.id); } : null); });
   }
   $('#bOS').onclick=()=>formOS(m);
-  if(podeLancar()){ $('#bNova').onclick=()=>formRevisao(m); $('#bRecibo').onclick=()=>formRecibo(m); $('#bDocsArq').onclick=()=>listaArquivos(m); $('#bEtqM').onclick=()=>formEtiquetaEquip(m); $('#bEditM').onclick=()=>formMaquina(m); $('#bEdD').onclick=()=>formMaquina(m); }
-  main.querySelectorAll('#hist .item').forEach(b=>b.onclick=async()=>{ const r=await getOne('revisoes',b.dataset.id); if(r && r.tipo==='os') detalheOS(m,r); else if(r && r.tipo==='recibo') detalheRecibo(m,r); else if(r && r.tipo==='saida') detalheMov(r); else detalhe(m,r); });
+  if(podeLancar()){ $('#bNova').onclick=()=>formRevisao(m); $('#bRecibo').onclick=()=>formRecibo(m); if($('#bVenda')) $('#bVenda').onclick=()=>formVenda(m); $('#bDocsArq').onclick=()=>listaArquivos(m); $('#bEtqM').onclick=()=>formEtiquetaEquip(m); $('#bEditM').onclick=()=>formMaquina(m); $('#bEdD').onclick=()=>formMaquina(m); }
+  main.querySelectorAll('#hist .item').forEach(b=>b.onclick=async()=>{ const r=await getOne('revisoes',b.dataset.id); if(r && r.tipo==='os') detalheOS(m,r); else if(r && r.tipo==='recibo') detalheRecibo(m,r); else if(r && r.tipo==='venda') detalheVenda(m,r); else if(r && r.tipo==='saida') detalheMov(r); else detalhe(m,r); });
 }
 function itemRev(m,r){
+  if(r.tipo==='venda') return itemVenda(m,r);
   if(r.tipo==='saida') return `<button class="item" data-id="${esc(r.id)}"><div class="th th-os">📦</div>
     <div class="meta"><b><span class="tag-os rec">Almoxarifado</span> ${dataBR(r.data)}</b><span>${esc(r.retiradoPor||'—')}</span><span>${esc((r.pecas||[]).map(l=>`${fmtQ(l.qtd)} ${l.desc}`).join(', '))}</span></div></button>`;
   if(r.tipo==='recibo') return `<button class="item" data-id="${esc(r.id)}">${(r.fotosMaquina&&r.fotosMaquina[0])?`<img class="th" ${imgAttr(r.fotosMaquina[0])} alt="">`:`<div class="th th-os">🧾</div>`}
@@ -717,6 +724,133 @@ function itemRev(m,r){
     <span>${linha2}</span><span>${linha3}</span></div>
     <div class="cost">${brlVis(r.custo)}</div></button>`;
 }
+/* ---------- Vendas de produtos e máquinas ----------
+ * Lançamento próprio (tipo 'venda'), ligado ao equipamento de onde saiu o produto ou ao próprio equipamento vendido.
+ * O valor fica em r.valor, como no recibo: é receita e não entra no "Total gasto".
+ * Só o administrador lança, altera e vê. Os documentos da venda (proposta, contrato) ficam no equipamento, vinculados a ela. */
+const SIT_VENDA = {proposta:'Proposta (aguardando aceite)', fechada:'Venda fechada', entregue:'Entregue, a receber', recebida:'Recebida', cancelada:'Cancelada'};
+const SIT_VENDA_CURTO = {proposta:'Proposta', fechada:'Fechada', entregue:'A receber', recebida:'Recebida', cancelada:'Cancelada'};
+const SIT_VENDA_ST = {proposta:'sem', fechada:'prox', entregue:'prox', recebida:'ok', cancelada:'na'};
+const OBJ_VENDA = {produto:'Produto ou peça', equipamento:'O próprio equipamento'};
+const isVenda = (r)=> !!r && r.tipo==='venda';
+const sitVenda = (r)=> (r && SIT_VENDA[r.situacao]) ? r.situacao : 'proposta';
+const pillVenda = (r)=> `<span class="pill ${SIT_VENDA_ST[sitVenda(r)]}" style="margin-top:4px">${esc(SIT_VENDA_CURTO[sitVenda(r)])}</span>`;
+const itensVenda = (r)=> String((r&&r.vendido)||'').split('\n').map(x=>x.trim()).filter(Boolean);
+function itemVenda(m, r, comEquip){
+  const quem=[comEquip?(m?m.nome:'Equipamento removido'):'', r.comprador||'Sem comprador'].filter(Boolean).join(' · ');
+  return `<button class="item" data-id="${esc(r.id)}"><div class="th th-os">💰</div>
+    <div class="meta"><b><span class="tag-os rec">Venda</span> ${dataBR(r.data)}</b><span>${esc(quem)}</span><span>${esc(itensVenda(r).join(', ')||'—')}</span></div>
+    <div class="cost" style="text-align:right">${brl(r.valor)}<br>${pillVenda(r)}</div></button>`;
+}
+async function formVenda(m, r){
+  if(!souAdmin()) return;
+  const ed=!!r; r=r||{};
+  const compradores=[...new Set((await getAll('revisoes')).filter(isVenda).map(x=>x.comprador).filter(Boolean))];
+  const body=abrir(ed?'Editar venda':'Nova venda — '+m.nome, `
+    <form id="fVen" autocomplete="off" novalidate>
+      <div class="os-head">${m.foto?`<img ${imgAttr(m.foto)} alt="">`:''}<div><small>Venda de produtos e máquinas</small><b>${esc(m.nome)}</b><span>${esc([m.tipo||CATS[m.categoria]?.nome, m.placa].filter(Boolean).join(' · '))}</span></div></div>
+      <label class="f"><span>O que está sendo vendido</span><select class="in" name="objeto">${Object.keys(OBJ_VENDA).map(k=>`<option value="${k}"${(r.objeto||'produto')===k?' selected':''}>${esc(OBJ_VENDA[k])}</option>`).join('')}</select></label>
+      <label class="f"><span>Itens vendidos <em>(um por linha)</em> <em class="req">*</em></span><textarea class="in" name="vendido" rows="3" placeholder="Ex.: 4 pneus usados, com aros">${esc(r.vendido||'')}</textarea></label>
+      <div class="grid2">
+        <label class="f"><span>Valor total (R$) <em class="req">*</em></span><input class="in" name="valor" inputmode="decimal" placeholder="0,00" value="${r.valor?esc(Number(r.valor).toFixed(2).replace('.',',')):''}"></label>
+        <label class="f"><span>Data</span><input class="in" type="date" name="data" value="${esc(r.data||hoje())}"></label>
+      </div>
+      <p class="note" id="vExt"></p>
+      <label class="f"><span>Comprador</span><input class="in" name="comprador" list="dlComp" placeholder="Nome de quem compra" value="${esc(r.comprador||'')}"><datalist id="dlComp">${compradores.map(x=>`<option value="${esc(x)}">`).join('')}</datalist></label>
+      <div class="grid2">
+        <label class="f"><span>Forma de pagamento</span><input class="in" name="forma" list="dlFormaV" placeholder="Pix, dinheiro…" value="${esc(r.forma||'')}"><datalist id="dlFormaV">${FORMAS_PAG.map(x=>`<option value="${esc(x)}">`).join('')}</datalist></label>
+        <label class="f"><span>Situação</span><select class="in" name="situacao">${Object.keys(SIT_VENDA).map(k=>`<option value="${k}"${sitVenda(r)===k?' selected':''}>${esc(SIT_VENDA[k])}</option>`).join('')}</select></label>
+      </div>
+      <label class="f"><span>Condição / prazo</span><input class="in" name="prazo" placeholder="Ex.: à vista na retirada" value="${esc(r.prazo||'')}"></label>
+      ${docsCampoHTML(CAT_VENDA)}
+      <label class="f"><span>Observações</span><textarea class="in" name="obs" rows="3" placeholder="opcional">${esc(r.observacoes||'')}</textarea></label>
+      <label class="chk" id="vMarcar" style="white-space:normal" hidden><input type="checkbox" name="marcar"><span>Marcar este equipamento como <b>Vendido</b></span></label>
+      <button class="btn pri" type="submit">💾 Salvar venda</button>
+      <p class="note">A venda fica no histórico deste equipamento e na lista <b>Vendas de produtos e máquinas</b>. O valor não entra no "Total gasto".</p>
+    </form>`);
+  const f=$('#fVen',body);
+  const ext=()=>{ const v=parseValor(f.valor.value); $('#vExt',body).textContent = v ? `${brl(v)} (${extenso(v)})` : ''; };
+  f.valor.oninput=ext; ext();
+  const marc=$('#vMarcar',body);
+  const tog=()=>{ marc.hidden = !(f.objeto.value==='equipamento' && situacaoDe(m)!=='vendido'); };
+  f.objeto.onchange=tog; tog();
+  f.onsubmit=async(e)=>{
+    e.preventDefault();
+    if(!docsCampoOk(f)) return;
+    const valor=parseValor(f.valor.value);
+    if(!f.vendido.value.trim()){ toast('Informe o que foi vendido'); f.vendido.focus(); return; }
+    if(!valor){ toast('Informe o valor da venda'); f.valor.focus(); return; }
+    const obj={...r, id:r.id||uid(), tipo:'venda', maquinaId:m.id, data:f.data.value||hoje(), objeto:f.objeto.value, vendido:f.vendido.value.trim(),
+      comprador:f.comprador.value.trim(), valor, forma:f.forma.value.trim(), prazo:f.prazo.value.trim(), situacao:f.situacao.value,
+      observacoes:f.obs.value.trim(), criadoEm:r.criadoEm||Date.now(), atualizadoEm:Date.now()};
+    let nDoc=0;
+    try{
+      await saveRecord('revisoes',obj); nDoc=await anexarAoRegistro(m,obj,f);
+      if(obj.objeto==='equipamento' && f.marcar && f.marcar.checked){ const eq=await getOne('maquinas',m.id)||m; if(situacaoDe(eq)!=='vendido') await saveRecord('maquinas',{...eq, situacao:'vendido'}); }
+    }catch(err){ alert('Erro ao salvar: '+err); return; }
+    fechar(); toast((ed?'Venda atualizada ✔':'Venda salva ✔')+(nDoc?` · ${nDoc} documento${nDoc>1?'s':''} anexado${nDoc>1?'s':''}`:''));
+    await refresh();
+  };
+}
+function detalheVenda(m, r){
+  if(!r || !souAdmin()) return;
+  const pag=[r.forma, r.prazo].filter(Boolean).join(' · ');
+  const n=nDocsDe(m,r);
+  const body=abrir(`Venda — ${m.nome}`, `
+    <dl class="kv">
+      <div><dt>Data</dt><dd>${dataBR(r.data)}</dd></div>
+      <div><dt>Situação</dt><dd>${esc(SIT_VENDA[sitVenda(r)])}</dd></div>
+      <div><dt>Vendido</dt><dd>${esc(OBJ_VENDA[r.objeto]||OBJ_VENDA.produto)}</dd></div>
+      <div><dt>Equipamento</dt><dd>${esc(m.nome)}</dd></div>
+      <div><dt>Comprador</dt><dd>${esc(r.comprador||'—')}</dd></div>
+      <div><dt>Valor</dt><dd>${brl(r.valor)}</dd></div>
+      ${pag?`<div><dt>Pagamento</dt><dd>${esc(pag)}</dd></div>`:''}
+    </dl>
+    <div class="block"><small>Itens vendidos</small>${esc(itensVenda(r).join('\n')||'—')}</div>
+    ${r.observacoes?`<div class="block"><small>Observações</small>${esc(r.observacoes)}</div>`:''}
+    <div class="stack">
+      <button class="btn pri" id="bDocsVen">📁 Documentos desta venda${n?` (${n})`:''}</button>
+      <button class="btn dark" id="bShareVen">📤 Compartilhar</button>
+      <div class="btn-row"><button class="btn ghost" id="bEditVen">✎ Editar</button><button class="btn danger" id="bDelVen">🗑️ Excluir</button></div>
+    </div>`);
+  $('#bDocsVen',body).onclick=()=>listaArquivos(m, r);
+  $('#bShareVen',body).onclick=()=>compartilhar(m, r);
+  $('#bEditVen',body).onclick=()=>formVenda(m, r);
+  $('#bDelVen',body).onclick=async()=>{ if(!confirm('Excluir esta venda? Isso não pode ser desfeito.')) return; await deleteRecord('revisoes',r.id); fechar(); toast('Venda excluída'); refresh(); };
+}
+function escolherEquipVenda(){
+  if(!souAdmin()) return;
+  const eqs=maquinas.filter(m=>!isAlmox(m)).sort((a,b)=>String(a.nome).localeCompare(String(b.nome),'pt-BR'));
+  if(!eqs.length){ toast('Cadastre um equipamento primeiro'); return; }
+  const body=abrir('Nova venda', `
+    <form id="fVenEq">
+      <label class="f"><span>De qual equipamento saiu o produto, ou qual equipamento foi vendido?</span><select class="in" name="eq" required>${eqs.map(m=>`<option value="${esc(m.id)}">${esc(m.nome)}${m.placa?' · '+esc(m.placa):''}${situacaoDe(m)==='vendido'?' (vendido)':''}</option>`).join('')}</select></label>
+      <button class="btn pri" type="submit">Continuar</button>
+      <p class="note">A venda fica no histórico desse equipamento e nesta lista.</p>
+    </form>`);
+  $('#fVenEq',body).onsubmit=(e)=>{ e.preventDefault(); const m=maquinas.find(x=>x.id===e.target.eq.value); if(m) formVenda(m); };
+}
+async function renderVendas(){
+  const main=$('#main');
+  if(!souAdmin()){ main.innerHTML=`<div class="wrap"><div class="empty">As vendas aparecem só para o administrador.</div></div>`; return; }
+  const todas=(await getAll('revisoes')).filter(isVenda).sort((a,b)=>(b.data||'').localeCompare(a.data||'') || (b.criadoEm||0)-(a.criadoEm||0));
+  const mq=(id)=>maquinas.find(x=>x.id===id);
+  const soma=(ks)=>todas.filter(r=>ks.includes(sitVenda(r))).reduce((s,r)=>s+(Number(r.valor)||0),0);
+  main.innerHTML=`<div class="wrap">
+    <div class="home-head"><div><h2>💰 Vendas de produtos e máquinas</h2><small>${todas.length} venda${todas.length!==1?'s':''} lançada${todas.length!==1?'s':''}</small></div></div>
+    <dl class="kv" id="vTot">
+      <div><dt>Em proposta</dt><dd>${brl(soma(['proposta']))}</dd></div>
+      <div><dt>A receber</dt><dd>${brl(soma(['fechada','entregue']))}</dd></div>
+      <div><dt>Recebido</dt><dd>${brl(soma(['recebida']))}</dd></div>
+    </dl>
+    <button class="btn pri" id="vNova">＋ Nova venda</button>
+    <div class="list mt8" id="vList">${todas.length?todas.map(r=>itemVenda(mq(r.maquinaId), r, true)).join(''):`<div class="empty">Nenhuma venda lançada.<br>Toque em <b>＋ Nova venda</b> e escolha o equipamento de origem.</div>`}</div>
+    <p class="note">Cada venda fica ligada ao equipamento de onde saiu o produto, ou ao próprio equipamento vendido. O valor da venda não entra no "Total gasto" do equipamento. Só o administrador vê e altera.</p>
+  </div>`;
+  $('#vNova').onclick=()=>escolherEquipVenda();
+  main.querySelectorAll('#vList .item').forEach(b=>b.onclick=async()=>{ const r=await getOne('revisoes',b.dataset.id); const m=r&&mq(r.maquinaId); if(!r) return; if(!m){ toast('O equipamento desta venda não existe mais'); return; } detalheVenda(m,r); });
+}
+
 /* ---------- modal ---------- */
 function abrir(titulo, html){
   $('#modalTitle').textContent=titulo; $('#modalBody').innerHTML=html; $('#modal').hidden=false;
@@ -793,6 +927,13 @@ function formRevisao(m, r){
 
 /* ---------- detalhe ---------- */
 function resumoTexto(m,r){
+  if(isVenda(r)){
+    const pag=[r.forma, r.prazo].filter(Boolean).join(' · ');
+    const l=[`💰 *Venda — ${m.nome}*`, `📅 Data: ${dataBR(r.data)}`, `📌 Situação: ${SIT_VENDA[sitVenda(r)]}`, ...(r.comprador?[`🤝 Comprador: ${r.comprador}`]:[]), `💵 Valor: ${brl(r.valor)}`, ...(pag?[`💳 Pagamento: ${pag}`]:[])];
+    if(itensVenda(r).length) l.push('', '*Vendido:*', ...itensVenda(r).map(x=>'• '+x));
+    if(r.observacoes) l.push('', '*Obs.:* '+r.observacoes);
+    return l.join('\n');
+  }
   const compra=r.natureza==='compra';
   const l=[compra?`🛒 *Compra — ${m.nome}*`:`🔧 *Revisão — ${m.nome}*`, m.tipo?`${m.tipo}`:'', `📅 Data: ${dataBR(r.data)}`,
     ...(compra&&r.leitura==null?[]:[`⏱️ ${medidorNome(m)}: ${r.leitura!=null?num(r.leitura)+' '+unidade(m):'—'}`]),
@@ -837,11 +978,12 @@ async function detalhe(m,r){
 }
 async function compartilhar(m,r){
   const text=resumoTexto(m,r);
+  const tit=(isVenda(r)?'Venda ':'Revisão ')+m.nome;
   const blobs=(await Promise.all([r.fotoMedidor,...(r.fotosMaquina||[])].filter(Boolean).map(resolveBlob))).filter(b=>b && typeof b!=='string');
   const files=blobs.map((b,i)=>new File([b],`${m.id}-${r.data}-${i+1}.jpg`,{type:'image/jpeg'}));
   try{
-    if(files.length && navigator.canShare && navigator.canShare({files})){ await navigator.share({files, text, title:'Revisão '+m.nome}); return; }
-    if(navigator.share){ await navigator.share({text, title:'Revisão '+m.nome}); return; }
+    if(files.length && navigator.canShare && navigator.canShare({files})){ await navigator.share({files, text, title:tit}); return; }
+    if(navigator.share){ await navigator.share({text, title:tit}); return; }
   }catch(e){ if(e && e.name==='AbortError') return; }
   const body=abrir('Compartilhar', `
     <div class="block" id="txt">${esc(text)}</div>
@@ -1971,6 +2113,7 @@ function menu(){
     ${cloudHtml}
     <button class="btn ghost" id="mHome">🏠 Todos os equipamentos</button>
     <button class="btn ghost" id="mAl">⚠️ Alertas de vencimento</button>
+    ${souAdmin()?`<button class="btn ghost" id="mVendas">💰 Vendas de produtos e máquinas</button>`:''}
     ${podeLancar()?`<button class="btn ghost" id="mEtq">🏷️ Etiquetas (Zebra)</button>`:''}
     ${podeLancar()?`<button class="btn ghost" id="mAdd">＋ Adicionar equipamento</button>`:''}
     ${souAdmin()?`<button class="btn ghost" id="mExp">⬇️ Exportar backup (arquivo)</button>
@@ -1982,6 +2125,7 @@ function menu(){
   </div>`);
   $('#mHome',body).onclick=()=>{ fechar(); selecionar('__home'); };
   $('#mAl',body).onclick=()=>{ fechar(); selecionar('__alertas'); };
+  if($('#mVendas',body)) $('#mVendas',body).onclick=()=>{ fechar(); selecionar('__vendas'); };
   if($('#mEtq',body)) $('#mEtq',body).onclick=()=>formCentralEtiquetas();
   if(podeLancar()) $('#mAdd',body).onclick=()=>formMaquina();
   if(souAdmin()){
@@ -2326,7 +2470,7 @@ $('#btnValores').onclick=()=>{ if(!(window.Cloud&&Cloud.isAdmin&&Cloud.isAdmin()
   abreEq();   // QR da etiqueta do equipamento
   window.addEventListener('hashchange',()=>{ if(abreEq()){ atual=localStorage.getItem('frota.atual'); renderTabs(); renderMain(); } });
   const saved=localStorage.getItem('frota.atual');
-  atual = (saved==='__home'||saved==='__alertas'||saved==='__docs'||saved==='__fab'||saved==='__almox'||maquinas.some(m=>m.id===saved)) ? saved : '__home';
+  atual = (saved==='__home'||saved==='__alertas'||saved==='__docs'||saved==='__fab'||saved==='__almox'||saved==='__vendas'||maquinas.some(m=>m.id===saved)) ? saved : '__home';
   const cloud = window.Cloud ? await Cloud.init({
     getAll, getOne, put, del,
     onStatus:()=>renderCloudBtn(),

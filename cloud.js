@@ -131,7 +131,7 @@ window.Cloud = (() => {
             const t = a.ref.type || a.tipo || 'application/pdf';
             const ext = t.includes('pdf') ? 'pdf' : t.includes('png') ? 'png' : t.includes('webp') ? 'webp' : 'jpg';
             // financeiros na pasta nf/ (só o administrador lê); garantia/documentos em doc/ (equipe lê)
-            const fin = ['Comprovante de pagamento', 'Nota fiscal / cupom', 'Recibo', 'Orçamento / laudo'].includes(a.categoria);
+            const fin = ['Comprovante de pagamento', 'Nota fiscal / cupom', 'Recibo', 'Orçamento / laudo', 'Venda (proposta / contrato)'].includes(a.categoria);
             const pasta = fin ? `nf/arq/${out.id}` : `doc/arq/${out.id}`;
             arr.push({ ...a, tipo: t, ref: await uploadBlob(a.ref, `${pasta}/${a.id}-${stamp}.${ext}`) });
           } else arr.push(a);

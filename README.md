@@ -54,6 +54,15 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 - **Assistente:** lança e corrige equipamentos, documentos, revisões, OS, recibos, compras e saídas. Não vê custos, não finaliza OS, não altera OS finalizada e não exclui nada.
 - Regras no banco em `supabase/papel-assistente.sql` (já aplicado). Em **Gerenciar acessos** dá para liberar como Membro ou Assistente.
 
+## v3.13.0 — Vendas de produtos e máquinas
+
+- **Novo lançamento "Venda"** no equipamento (botão **💰 Nova venda (produto ou máquina)**): o que foi vendido (produto/peça ou o próprio equipamento), itens, valor, comprador, forma de pagamento, condição/prazo e situação (proposta, venda fechada, entregue a receber, recebida ou cancelada).
+- **Tela "💰 Vendas"** (aba e menu): todas as vendas de todos os equipamentos, com os totais em proposta, a receber e recebido.
+- O valor da venda fica no próprio lançamento, como no recibo, e **não entra no "Total gasto"** do equipamento.
+- **Documentos da venda**: novo tipo de arquivo "Venda (proposta / contrato)", guardado na pasta que só o administrador lê e vinculado à venda (botão **📁 Documentos desta venda**).
+- Na venda do próprio equipamento, dá para marcar o equipamento como **Vendido** no mesmo passo.
+- Só o administrador lança, altera e vê as vendas.
+
 ## v3.12.0 — Compra e revisão no padrão do recibo: valor total e assinatura
 
 - O PDF da **compra** e da **revisão** (lançamento simples) passou a seguir o padrão do recibo: caixa **VALOR TOTAL** em destaque e, no fim, a **assinatura do administrador** (carimbo digital, ou linha em branco para assinar à mão).
