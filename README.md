@@ -54,6 +54,10 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 - **Assistente:** lança e corrige equipamentos, documentos, revisões, OS, recibos, compras e saídas. Não vê custos, não finaliza OS, não altera OS finalizada e não exclui nada.
 - Regras no banco em `supabase/papel-assistente.sql` (já aplicado). Em **Gerenciar acessos** dá para liberar como Membro ou Assistente.
 
+## v3.9.2 — Compra com mão de obra
+
+- Na compra de peça, o quadro passou a se chamar **O que foi comprado / serviços**, na tela e no PDF, para caber a mão de obra de instalação lançada junto com a peça.
+
 ## v3.9.1 — Compra de peça no equipamento e PDF do lançamento simples
 
 - **Compra de peça**: o lançamento simples (o da "Nova revisão") ganhou o campo **Tipo de lançamento** — *Revisão / serviço* ou *Compra de peça* — e o campo **Fornecedor / loja**. A compra aparece no histórico do equipamento com a etiqueta **Compra** e o fornecedor, e entra no total gasto como os outros lançamentos.

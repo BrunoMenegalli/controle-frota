@@ -1,6 +1,6 @@
 'use strict';
 /* BM Sistemas — Controle de Frota — PWA offline. Dados ficam no aparelho (IndexedDB). */
-const APP_VERSION = '3.9.1';
+const APP_VERSION = '3.9.2';
 const MAX_PX = 1280, JPEG_Q = 0.8;
 
 /* Categorias: definem campos (série x chassi/placa), itens de vencimento e checklist da OS */
@@ -793,7 +793,7 @@ function resumoTexto(m,r){
   const l=[compra?`🛒 *Compra — ${m.nome}*`:`🔧 *Revisão — ${m.nome}*`, m.tipo?`${m.tipo}`:'', `📅 Data: ${dataBR(r.data)}`,
     ...(compra&&r.leitura==null?[]:[`⏱️ ${medidorNome(m)}: ${r.leitura!=null?num(r.leitura)+' '+unidade(m):'—'}`]),
     ...(compra&&!r.mecanico?[]:[`👨‍🔧 Mecânico: ${r.mecanico||'—'}`]), ...(r.fornecedor?[`🏪 Fornecedor: ${r.fornecedor}`]:[]), `💰 Custo: ${brlVis(r.custo)}`];
-  if(r.trocado) l.push('', compra?'*Comprado:*':'*Trocado / serviços:*', ...r.trocado.split('\n').filter(Boolean).map(x=>'• '+x));
+  if(r.trocado) l.push('', compra?'*Comprado / serviços:*':'*Trocado / serviços:*', ...r.trocado.split('\n').filter(Boolean).map(x=>'• '+x));
   if(r.observacoes) l.push('', '*Obs.:* '+r.observacoes);
   return l.filter(x=>x!=='' || true).join('\n').replace(/\n{3,}/g,'\n\n');
 }
@@ -809,7 +809,7 @@ function detalhe(m,r){
       ${r.fornecedor?`<div><dt>Fornecedor</dt><dd>${esc(r.fornecedor)}</dd></div>`:''}
       <div><dt>Custo</dt><dd>${brlVis(r.custo)}</dd></div>
     </dl>
-    <div class="block"><small>${r.natureza==='compra'?'O que foi comprado':'O que foi trocado / serviços'}</small>${esc(r.trocado||'—')}</div>
+    <div class="block"><small>${r.natureza==='compra'?'O que foi comprado / serviços':'O que foi trocado / serviços'}</small>${esc(r.trocado||'—')}</div>
     ${r.observacoes?`<div class="block"><small>Observações</small>${esc(r.observacoes)}</div>`:''}
     <div class="stack">
       <button class="btn pri" id="bPDFReg">📄 Gerar PDF</button>
@@ -1468,7 +1468,7 @@ function desenharRegistro(doc, m, r, img, P, k){
   // O que foi comprado / trocado, com o custo total
   const itens=String(r.trocado||'').split('\n').map(x=>x.trim()).filter(Boolean);
   doc.autoTable({startY:y, margin:mg, theme:'grid', rowPageBreak:'avoid',
-    head:[[compra?'O QUE FOI COMPRADO':'O QUE FOI TROCADO / SERVIÇOS']],
+    head:[[compra?'O QUE FOI COMPRADO / SERVIÇOS':'O QUE FOI TROCADO / SERVIÇOS']],
     body: itens.length ? itens.map(t=>[pdfTxt(t)]) : [[{content:'Nada descrito', styles:{textColor:P.GR}}]],
     styles:{...base, cellPadding:1.4*k}, headStyles:cab});
   doc.autoTable({startY:doc.lastAutoTable.finalY, margin:mg, theme:'grid', body:[['CUSTO TOTAL', brlPDF(r.custo)]],
