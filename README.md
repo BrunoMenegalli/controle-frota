@@ -54,6 +54,14 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 - **Assistente:** lança e corrige equipamentos, documentos, revisões, OS, recibos, compras e saídas. Não vê custos, não finaliza OS, não altera OS finalizada e não exclui nada.
 - Regras no banco em `supabase/papel-assistente.sql` (já aplicado). Em **Gerenciar acessos** dá para liberar como Membro ou Assistente.
 
+## v3.14.0 — Assinatura por link nas vendas
+
+- Na venda, **🔗 Gerar link para o comprador assinar**: escolhe o PDF anexado à venda (ou escreve as condições), a frase de aceite e a validade do link.
+- O link (`#assinar=…`) abre uma **tela pública, sem login**: o comprador confere os itens, o valor, as condições e o PDF, informa **nome completo e CPF ou CNPJ** e **assina na tela**.
+- Depois de assinado, a venda passa de proposta para **venda fechada** e mostra quem assinou, com a assinatura, a data, a hora e o IP. **📄 Comprovante de aceite (PDF)** em uma página.
+- É **assinatura eletrônica simples**: não usa certificado digital (ICP-Brasil ou gov.br).
+- Banco: tabela `frota_aceites` (só o administrador lê; registro assinado não se altera nem se apaga pelo app) e as funções `frota_aceite_ver` e `frota_aceite_assinar`, as únicas abertas a quem não tem login, limitadas ao envelope do próprio token.
+
 ## v3.13.0 — Vendas de produtos e máquinas
 
 - **Novo lançamento "Venda"** no equipamento (botão **💰 Nova venda (produto ou máquina)**): o que foi vendido (produto/peça ou o próprio equipamento), itens, valor, comprador, forma de pagamento, condição/prazo e situação (proposta, venda fechada, entregue a receber, recebida ou cancelada).

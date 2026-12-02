@@ -224,3 +224,5 @@ main .docs{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr)
 .sheet{max-width:880px;border-radius:18px;max-height:calc(100vh - 48px);max-height:calc(100dvh - 48px);box-shadow:0 24px 64px rgba(0,0,0,.35)}
 .toast{bottom:28px}
 }
+/* Assinatura por link: tela pública, sem menu, abas nem avisos do sistema */
+.modo-assinar .top-acts,.modo-assinar #tabs,.modo-assinar #banner{display:none!important}

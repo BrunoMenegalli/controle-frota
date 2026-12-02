@@ -798,6 +798,41 @@ window.Cloud = (() => {
     return (Number(localMin) || 0) + 1;
   }
 
+  /* ---------- Links de assinatura (aceite por link) ----------
+   * aceiteVer e aceiteAssinar funcionam sem login: o banco só entrega e só aceita o envelope do próprio token.
+   * O restante é do administrador (tabela frota_aceites protegida por RLS). */
+  const ACEITE_COLS = 'token,revisao_id,maquina_id,titulo,emitente,resumo,termos,declaracao,doc_nome,doc_tipo,doc_sha256,criado_em,expira_em,status,visto_em,assinado_em,assinante_nome,assinante_doc,assinatura,assinante_ip,assinante_ua';
+  async function aceiteVer(token) {
+    if (!sb) throw new Error('Nuvem desligada.');
+    const { data, error } = await sb.rpc('frota_aceite_ver', { p_token: token });
+    if (error) throw error;
+    return data || { ok: false, erro: 'link_invalido' };
+  }
+  async function aceiteAssinar(token, nome, doc, assinatura) {
+    if (!sb) throw new Error('Nuvem desligada.');
+    const { data, error } = await sb.rpc('frota_aceite_assinar', { p_token: token, p_nome: nome, p_doc: doc, p_assinatura: assinatura });
+    if (error) throw error;
+    return data || { ok: false, erro: 'erro' };
+  }
+  async function aceitesDe(revisaoId) {
+    if (!sb || !session || !isAdmin()) return [];
+    const { data, error } = await sb.from('frota_aceites').select(ACEITE_COLS).eq('revisao_id', revisaoId).order('criado_em', { ascending: false });
+    if (error) throw error;
+    return data || [];
+  }
+  async function aceiteCriar(row) {
+    if (!sb || !session || !isAdmin()) throw new Error('Só o administrador gera link de assinatura.');
+    const { error } = await sb.from('frota_aceites').insert(row);
+    if (error) throw error;
+    return true;
+  }
+  async function aceiteCancelar(token) {
+    if (!sb || !session || !isAdmin()) throw new Error('Só o administrador cancela o link.');
+    const { error } = await sb.from('frota_aceites').update({ status: 'cancelado' }).eq('token', token).eq('status', 'pendente');
+    if (error) throw error;
+    return true;
+  }
+
   return {
     isEnabled,
     init,
@@ -839,5 +874,10 @@ window.Cloud = (() => {
     papel,
     comValores,
     adminAcesso,
+    aceiteVer,
+    aceiteAssinar,
+    aceitesDe,
+    aceiteCriar,
+    aceiteCancelar,
   };
 })();

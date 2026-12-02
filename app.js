@@ -1,6 +1,6 @@
 'use strict';
 /* BM Sistemas — Controle de Frota — PWA offline. Dados ficam no aparelho (IndexedDB). */
-const APP_VERSION = '3.13.0';
+const APP_VERSION = '3.14.0';
 const MAX_PX = 1280, JPEG_Q = 0.8;
 
 /* Categorias: definem campos (série x chassi/placa), itens de vencimento e checklist da OS */
@@ -252,6 +252,9 @@ const fmtNum = (v)=> v==null||v==='' ? '' : String(v).replace('.',',');
 
 /* ---------- estado ---------- */
 let maquinas = [], atual = null;
+/* Link de assinatura (#assinar=token): abre só a tela pública de assinatura, sem login e sem o resto do app. */
+const ASSINAR = (location.hash.match(/[#&]assinar=([A-Za-z0-9_-]{32,64})/)||[])[1] || null;
+if(ASSINAR) document.body.classList.add('modo-assinar');
 let alertas = [], alertMap = {}, semData = 0;
 
 async function seed(){
@@ -346,6 +349,7 @@ function badgeHTML(id, big){
   return '';
 }
 function mostrarBanner(){
+  if(ASSINAR){ $('#banner').hidden=true; return; }
   const b=$('#banner'); const nv=alertas.filter(x=>x.s.st==='venc').length, np=alertas.length-nv;
   if(!alertas.length || sessionStorage.getItem('frota.bannerOff')){ b.hidden=true; return; }
   b.innerHTML=`<span>⚠️ <b>${nv} vencido${nv!==1?'s':''}</b> · ${np} vence${np!==1?'m':''} em breve</span><button class="bn-ver" id="bnVer">Ver alertas</button><button class="bn-x" id="bnX" aria-label="Fechar">✕</button>`;
@@ -369,6 +373,7 @@ async function refresh(){ if(window.Cloud && Cloud.carregarValoresEquipe){ try{ 
 /* ---------- abas / telas ---------- */
 function renderTabs(){
   const el=$('#tabs');
+  if(ASSINAR){ el.innerHTML=''; return; }
   el.innerHTML = `<button class="tab nav" data-id="__home" aria-selected="${atual==='__home'}">🏠 Início</button>`
     + `<button class="tab nav" data-id="__alertas" aria-selected="${atual==='__alertas'}">⚠️ Alertas${alertas.length?`<span class="bdg ${alertas.some(x=>x.s.st==='venc')?'venc':'prox'}">${alertas.length}</span>`:''}</button>`
     + `<button class="tab nav" data-id="__docs" aria-selected="${atual==='__docs'}">📄 Documentos</button>`
@@ -387,6 +392,7 @@ async function selecionar(id){
   if(atual==='__alertas') $('#banner').hidden=true; else mostrarBanner();
 }
 async function renderMain(){
+  if(ASSINAR){ if(!$('#fAss') && !$('#assFim')) telaAssinatura(ASSINAR); return; }
   if(atual==='__home') return renderHome();
   if(atual==='__alertas') return renderAlertas();
   if(atual==='__docs') return renderDocumentos();
@@ -737,7 +743,7 @@ const sitVenda = (r)=> (r && SIT_VENDA[r.situacao]) ? r.situacao : 'proposta';
 const pillVenda = (r)=> `<span class="pill ${SIT_VENDA_ST[sitVenda(r)]}" style="margin-top:4px">${esc(SIT_VENDA_CURTO[sitVenda(r)])}</span>`;
 const itensVenda = (r)=> String((r&&r.vendido)||'').split('\n').map(x=>x.trim()).filter(Boolean);
 function itemVenda(m, r, comEquip){
-  const quem=[comEquip?(m?m.nome:'Equipamento removido'):'', r.comprador||'Sem comprador'].filter(Boolean).join(' · ');
+  const quem=[comEquip?(m?m.nome:'Equipamento removido'):'', r.comprador||'Sem comprador', r.aceite?'✍️ assinado':''].filter(Boolean).join(' · ');
   return `<button class="item" data-id="${esc(r.id)}"><div class="th th-os">💰</div>
     <div class="meta"><b><span class="tag-os rec">Venda</span> ${dataBR(r.data)}</b><span>${esc(quem)}</span><span>${esc(itensVenda(r).join(', ')||'—')}</span></div>
     <div class="cost" style="text-align:right">${brl(r.valor)}<br>${pillVenda(r)}</div></button>`;
@@ -808,12 +814,14 @@ function detalheVenda(m, r){
     </dl>
     <div class="block"><small>Itens vendidos</small>${esc(itensVenda(r).join('\n')||'—')}</div>
     ${r.observacoes?`<div class="block"><small>Observações</small>${esc(r.observacoes)}</div>`:''}
+    <div id="venAceite"></div>
     <div class="stack">
       <button class="btn pri" id="bDocsVen">📁 Documentos desta venda${n?` (${n})`:''}</button>
       <button class="btn dark" id="bShareVen">📤 Compartilhar</button>
       <div class="btn-row"><button class="btn ghost" id="bEditVen">✎ Editar</button><button class="btn danger" id="bDelVen">🗑️ Excluir</button></div>
     </div>`);
   $('#bDocsVen',body).onclick=()=>listaArquivos(m, r);
+  blocoAceite(m, r, $('#venAceite',body));
   $('#bShareVen',body).onclick=()=>compartilhar(m, r);
   $('#bEditVen',body).onclick=()=>formVenda(m, r);
   $('#bDelVen',body).onclick=async()=>{ if(!confirm('Excluir esta venda? Isso não pode ser desfeito.')) return; await deleteRecord('revisoes',r.id); fechar(); toast('Venda excluída'); refresh(); };
@@ -849,6 +857,254 @@ async function renderVendas(){
   </div>`;
   $('#vNova').onclick=()=>escolherEquipVenda();
   main.querySelectorAll('#vList .item').forEach(b=>b.onclick=async()=>{ const r=await getOne('revisoes',b.dataset.id); const m=r&&mq(r.maquinaId); if(!r) return; if(!m){ toast('O equipamento desta venda não existe mais'); return; } detalheVenda(m,r); });
+}
+
+/* ---------- Assinatura por link (aceite eletrônico simples) ----------
+ * O administrador gera um link para a venda. Quem recebe abre sem login, confere o documento, informa nome e CPF/CNPJ
+ * e assina na tela. O banco guarda nome, documento, assinatura, data, hora e IP (tabela frota_aceites, só o administrador lê).
+ * É assinatura eletrônica simples: não usa certificado digital (ICP-Brasil ou gov.br). */
+const ERRO_ACEITE = {
+  link_invalido:'Este link não é válido. Confira se o endereço veio inteiro ou peça um novo a quem enviou.',
+  link_cancelado:'Este link foi cancelado. Peça um novo a quem enviou.',
+  link_vencido:'Este link venceu. Peça um novo a quem enviou.',
+  ja_assinado:'Este documento já foi assinado.',
+  nome_invalido:'Informe o nome completo.',
+  doc_invalido:'CPF ou CNPJ inválido. Confira os números.',
+  assinatura_invalida:'Não deu para ler a assinatura. Toque em Limpar e assine de novo.' };
+const docLimpo = (v)=> String(v||'').toUpperCase().replace(/[^0-9A-Z]/g,'');
+function docValido(v){
+  const d=docLimpo(v);
+  if(/^\d{11}$/.test(d)){
+    if(/^(\d)\1{10}$/.test(d)) return false;
+    const dv=(n)=>{ let s=0; for(let i=0;i<n;i++) s+=(+d[i])*(n+1-i); const r=(s*10)%11; return r===10?0:r; };
+    return dv(9)===+d[9] && dv(10)===+d[10];
+  }
+  if(/^[0-9A-Z]{12}\d{2}$/.test(d)){
+    if(/^(\d)\1{13}$/.test(d)) return false;
+    const p1=[5,4,3,2,9,8,7,6,5,4,3,2], p2=[6,5,4,3,2,9,8,7,6,5,4,3,2];
+    const dv=(p)=>{ let s=0; for(let i=0;i<p.length;i++) s+=(d.charCodeAt(i)-48)*p[i]; const r=s%11; return r<2?0:11-r; };
+    return dv(p1)===+d[12] && dv(p2)===+d[13];
+  }
+  return false;
+}
+function fmtDoc(v){ const d=docLimpo(v);
+  if(d.length===11) return d.replace(/^(.{3})(.{3})(.{3})(.{2})$/,'$1.$2.$3-$4');
+  if(d.length===14) return d.replace(/^(.{2})(.{3})(.{3})(.{4})(.{2})$/,'$1.$2.$3/$4-$5');
+  return d; }
+function dataHoraBR(iso){ if(!iso) return '—'; const d=new Date(iso); if(isNaN(d)) return '—';
+  return d.toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}); }
+const aceiteLink = (token)=> ((window.Cloud && Cloud.appUrl) || (location.origin+location.pathname)) + '#assinar=' + token;
+function aceiteResumoHTML(a){
+  const r=a.resumo||{}, itens=(Array.isArray(r.itens)?r.itens:[]).filter(Boolean);
+  const linhas=[ (r.valor!=null && r.valor!=='')?['Valor',brl(r.valor)]:null, r.pagamento?['Pagamento',r.pagamento]:null ].filter(Boolean);
+  return `${itens.length?`<div class="block"><small>Itens</small>${esc(itens.join('\n'))}</div>`:''}
+    ${linhas.length?`<dl class="kv">${linhas.map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>`:''}`;
+}
+/* Tela pública: aberta pelo link, sem login. */
+async function telaAssinatura(token){
+  document.body.classList.add('modo-assinar');
+  const main=$('#main');
+  const caixa=(html)=>{ main.innerHTML=`<div class="wrap"><div class="login-card"><h2>✍️ Assinatura eletrônica</h2>${html}</div></div>`; };
+  caixa(`<p class="note" id="assAbrindo">Abrindo o documento…</p>`);
+  if(!(window.Cloud && Cloud.isEnabled && Cloud.isEnabled() && Cloud.aceiteVer)){ caixa(`<div class="err-box">A assinatura por link não está disponível neste endereço.</div>`); return; }
+  let a;
+  try{ a=await Cloud.aceiteVer(token); }
+  catch(e){ caixa(`<div class="err-box">Não foi possível abrir o documento. Confira a internet e tente de novo.</div><button class="btn pri" id="assRetry">Tentar de novo</button>`); $('#assRetry').onclick=()=>telaAssinatura(token); return; }
+  if(!a || !a.ok){ caixa(`<div class="err-box">${esc(ERRO_ACEITE[a&&a.erro]||'Não foi possível abrir este link.')}</div>`); return; }
+  const cab=`<div class="os-head"><div><small>Assinatura eletrônica</small><b style="font-size:19px">${esc(a.titulo||'Documento')}</b>${a.emitente?`<span>Enviado por ${esc(a.emitente)}</span>`:''}</div></div>`;
+  const docBtn=a.doc_b64?`<button type="button" class="btn ghost" id="assDoc">📄 Abrir o documento completo (PDF)</button>`:'';
+  const corpo=`${aceiteResumoHTML(a)}${String(a.termos||'').trim()?`<div class="block"><small>Condições</small>${esc(a.termos)}</div>`:''}${docBtn}`;
+  const ligarDoc=()=>{ const b=$('#assDoc'); if(b) b.onclick=()=>abrirArquivo(`data:${a.doc_tipo||'application/pdf'};base64,${a.doc_b64}`, a.doc_nome||'documento.pdf', a.doc_tipo||'application/pdf', a.titulo||'Documento', 'documento'); };
+  if(a.status==='assinado'){
+    main.innerHTML=`<div class="wrap">${cab}
+      <div class="block" id="assFim" style="border-left:5px solid var(--green)"><b>✔ Documento assinado</b><br>Por ${esc(a.assinante_nome||'—')}, em ${esc(dataHoraBR(a.assinado_em))}.</div>
+      ${corpo}
+      <p class="note">Pode fechar esta página.${a.emitente?` O registro da assinatura fica com ${esc(a.emitente)}.`:''}</p></div>`;
+    ligarDoc(); window.scrollTo({top:0}); return;
+  }
+  main.innerHTML=`<div class="wrap">${cab}
+    ${corpo}
+    <form id="fAss" autocomplete="off" novalidate>
+      <h3 class="sec">Seus dados</h3>
+      <label class="f"><span>Nome completo <em class="req">*</em></span><input class="in" name="nome" autocomplete="name" maxlength="120" placeholder="Como está no seu documento"></label>
+      <label class="f"><span>CPF ou CNPJ <em class="req">*</em></span><input class="in" name="doc" inputmode="text" maxlength="20" placeholder="Só os números"></label>
+      <h3 class="sec">Assinatura</h3>
+      <div class="sigwrap" id="assSig"></div>
+      <label class="chk" style="white-space:normal;align-items:flex-start"><input type="checkbox" name="aceito"><span>${esc(a.declaracao||'Li e aceito as condições acima.')}</span></label>
+      <button class="btn pri" type="submit">✍️ Assinar e aceitar</button>
+      <p class="note">Ao assinar, ficam registrados o seu nome, o CPF ou CNPJ, a assinatura, a data, a hora e o endereço de internet (IP) deste aparelho. Link válido até ${esc(dataHoraBR(a.expira_em))}.</p>
+    </form></div>`;
+  ligarDoc();
+  const f=$('#fAss'), sp=sigPad($('#assSig'));
+  f.onsubmit=async(e)=>{
+    e.preventDefault();
+    const nome=f.nome.value.trim().replace(/\s+/g,' ');
+    if(nome.length<5 || !nome.includes(' ')){ toast('Informe o nome completo'); f.nome.focus(); return; }
+    if(!docValido(f.doc.value)){ toast('CPF ou CNPJ inválido. Confira os números.'); f.doc.focus(); return; }
+    if(sp.vazio()){ toast('Assine no quadro com o dedo'); $('#assSig').scrollIntoView({block:'center'}); return; }
+    if(!f.aceito.checked){ toast('Marque que leu e aceita as condições'); return; }
+    const btn=f.querySelector('button[type=submit]'); btn.disabled=true; btn.textContent='Enviando…';
+    let res=null, falhou=false;
+    try{
+      const im=await imgData(await sp.get(), 900, 'image/png');
+      if(!im) throw new Error('assinatura');
+      res=await Cloud.aceiteAssinar(token, nome, docLimpo(f.doc.value), im.data);
+    }catch(err){ falhou=true; }
+    if(falhou){ btn.disabled=false; btn.textContent='✍️ Assinar e aceitar'; toast('Não foi possível enviar. Confira a internet e tente de novo.', 5000); return; }
+    if(res && res.ok){ toast('Assinado ✔'); return telaAssinatura(token); }
+    const erro=res&&res.erro;
+    if(['ja_assinado','link_vencido','link_cancelado','link_invalido'].includes(erro)) return telaAssinatura(token);
+    btn.disabled=false; btn.textContent='✍️ Assinar e aceitar';
+    toast(ERRO_ACEITE[erro]||'Não foi possível assinar. Tente de novo.', 5000);
+  };
+  window.scrollTo({top:0});
+}
+/* Na venda (administrador): situação do link, envio e comprovante. */
+async function blocoAceite(m, r, el){
+  if(!el) return;
+  const caixa=(html)=>`<div class="block" style="white-space:normal"><small>Assinatura do comprador</small>${html}</div>`;
+  const local=r.aceite?caixa(`<b>✔ Assinado por ${esc(r.aceite.nome||'—')}</b><br>${esc(dtBR(r.aceite.em))}`):'';
+  const nuvem=!!(window.Cloud && Cloud.isEnabled && Cloud.isEnabled() && Cloud.isAdmin && Cloud.isAdmin() && Cloud.aceitesDe);
+  if(!nuvem){ el.innerHTML=local; return; }
+  el.innerHTML=local||caixa('Consultando…');
+  let lista;
+  try{ lista=await Cloud.aceitesDe(r.id); }
+  catch(e){ if(el.isConnected){ el.innerHTML=local||caixa(`Não foi possível consultar o link agora. <button type="button" class="lnk" id="acRetry">Tentar de novo</button>`); const b=$('#acRetry',el); if(b) b.onclick=()=>blocoAceite(m,r,el); } return; }
+  if(!el.isConnected) return;
+  const ass=lista.find(x=>x.status==='assinado'), pend=lista.find(x=>x.status==='pendente' && new Date(x.expira_em)>new Date());
+  if(ass){
+    el.innerHTML=caixa(`<b>✔ Assinado por ${esc(ass.assinante_nome||'—')}</b><br>${esc(fmtDoc(ass.assinante_doc))} · ${esc(dataHoraBR(ass.assinado_em))}${ass.assinante_ip?` · IP ${esc(ass.assinante_ip)}`:''}
+      ${/^data:image\/png;base64,/.test(ass.assinatura||'')?`<img src="${esc(ass.assinatura)}" alt="Assinatura" style="display:block;max-width:100%;height:auto;margin-top:8px;border:1px solid var(--line);border-radius:8px;background:#fff">`:''}`)
+      + `<button class="btn pri" id="acPDF" style="margin-bottom:12px">📄 Comprovante de aceite (PDF)</button>`;
+    $('#acPDF',el).onclick=()=>pdfAceite(m, r, ass);
+    return;
+  }
+  if(pend){
+    const link=aceiteLink(pend.token);
+    const msg=`Olá! Segue o link para conferir e assinar: ${pend.titulo}\n${link}`;
+    el.innerHTML=caixa(`<b>🔗 Link de assinatura ativo</b><br>Válido até ${esc(dataHoraBR(pend.expira_em))} · ${pend.visto_em?'aberto em '+esc(dataHoraBR(pend.visto_em)):'ainda não aberto'}
+      <span style="display:block;word-break:break-all;font-size:13px;color:var(--mut);margin-top:6px">${esc(link)}</span>`)
+      + `<div class="stack" style="margin-bottom:12px"><a class="btn pri" href="https://wa.me/?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">💬 Enviar no WhatsApp</a>
+        <button class="btn ghost" id="acCopy">📋 Copiar link</button>
+        <button class="btn ghost" id="acCancel">✖ Cancelar este link</button></div>`;
+    $('#acCopy',el).onclick=()=>copiarTexto(link,'Link copiado ✔');
+    $('#acCancel',el).onclick=async()=>{ if(!confirm('Cancelar este link? Quem tiver o endereço não consegue mais assinar.')) return;
+      try{ await Cloud.aceiteCancelar(pend.token); toast('Link cancelado'); }catch(e){ toast('Não foi possível cancelar agora'); } blocoAceite(m,r,el); };
+    return;
+  }
+  el.innerHTML=`<button class="btn ghost" id="acNovo" style="margin-bottom:12px">🔗 Gerar link para o comprador assinar</button>`;
+  $('#acNovo',el).onclick=()=>formAceite(m, r);
+}
+function tokenAleatorio(){ const b=new Uint8Array(30); crypto.getRandomValues(b); return btoa(String.fromCharCode(...b)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,''); }
+function formAceite(m, r){
+  if(!souAdmin()) return;
+  const pdfs=(m.arquivos||[]).filter(x=>x.revisaoId===r.id && /pdf/.test(x.tipo||''));
+  const titulo=('Proposta de venda — '+(itensVenda(r)[0]||m.nome)).slice(0,160);
+  const body=abrir('Link para o comprador assinar', `
+    <form id="fAc" autocomplete="off" novalidate>
+      <label class="f"><span>Título que o comprador vê</span><input class="in" name="titulo" maxlength="160" value="${esc(titulo)}"></label>
+      <label class="f"><span>Documento que vai junto</span><select class="in" name="doc">${pdfs.map((x,i)=>`<option value="${i}">${esc(x.nome||x.desc||'PDF '+(i+1))}</option>`).join('')}<option value="">— sem documento —</option></select></label>
+      ${pdfs.length?'':`<p class="note">Nenhum PDF anexado a esta venda. Para ele ir junto, anexe antes em <b>📁 Documentos desta venda</b>; ou escreva as condições abaixo.</p>`}
+      <label class="f"><span>Condições <em>(aparecem na tela de quem assina)</em></span><textarea class="in" name="termos" rows="6" maxlength="19000" placeholder="Cole aqui as condições da proposta (opcional quando o PDF vai junto)"></textarea></label>
+      <label class="f"><span>Frase de aceite</span><input class="in" name="declaracao" maxlength="900" value="Li e aceito as condições acima."></label>
+      <label class="f"><span>Validade do link <em>(dias)</em></span><input class="in" name="dias" inputmode="numeric" value="15"></label>
+      <button class="btn pri" type="submit">🔗 Gerar link</button>
+      <p class="note">Quem abrir o link confere o documento, informa nome e CPF ou CNPJ e assina na tela. É uma assinatura eletrônica simples, sem certificado digital. Ficam guardados nome, documento, assinatura, data, hora e IP.</p>
+    </form>`);
+  const f=$('#fAc',body);
+  f.onsubmit=async(e)=>{
+    e.preventDefault();
+    const tit=f.titulo.value.trim(); if(tit.length<3){ toast('Informe o título'); f.titulo.focus(); return; }
+    const dias=Math.min(60, Math.max(1, parseInt(f.dias.value,10)||15));
+    const arq=f.doc.value===''?null:pdfs[+f.doc.value];
+    if(!arq && !f.termos.value.trim()){ toast('Anexe um PDF à venda ou escreva as condições'); f.termos.focus(); return; }
+    const btn=f.querySelector('button[type=submit]'); btn.disabled=true; btn.textContent='Gerando…';
+    try{
+      let doc_b64=null;
+      if(arq){ const blob=await resolveBlob(arq.ref);
+        if(!blob || typeof blob==='string') throw new Error('Não foi possível ler o PDF (sem internet?).');
+        if(blob.size>3*1024*1024) throw new Error('O PDF passa de 3 MB. Use um arquivo menor.');
+        doc_b64=String(await blobToDataURL(blob)).split(',')[1]||null; }
+      const pag=[r.forma, r.prazo].filter(Boolean).join(' · ');
+      await Cloud.aceiteCriar({ token:tokenAleatorio(), revisao_id:r.id, maquina_id:m.id, titulo:tit, emitente:(Cloud.nomeUsuario&&Cloud.nomeUsuario())||'',
+        resumo:{itens:itensVenda(r), valor:Number(r.valor)||0, pagamento:pag, equipamento:m.nome, comprador:r.comprador||''},
+        termos:f.termos.value.trim(), declaracao:f.declaracao.value.trim()||'Li e aceito as condições acima.',
+        doc_nome:arq?(arq.nome||'documento.pdf'):null, doc_tipo:arq?'application/pdf':null, doc_b64, expira_em:new Date(Date.now()+dias*864e5).toISOString() });
+      toast('Link gerado ✔'); detalheVenda(m, r);
+    }catch(err){ btn.disabled=false; btn.textContent='🔗 Gerar link'; alert('Não foi possível gerar o link: '+((err&&err.message)||err)); }
+  };
+}
+async function montarPDFAceite(m, r, a, opts){
+  const P=pdfPaleta((opts&&opts.estilo)||pdfEstilo());
+  const jsPDF=await ensurePDF();
+  const [logo, sig]=await Promise.all([imgData('icons/icon-192.png',192,'image/png'), imgData(a.assinatura,900,'image/png')]);
+  const novo=()=>new jsPDF({unit:'mm', format:'a4', compress:true});
+  let doc=null;
+  for(const k of [1.08, 1, 0.92, 0.85, 0.78, 0.72]){ const d=desenharAceite(novo(), m, r, a, {logo, sig}, P, k); if(d.getNumberOfPages()===1){ doc=d; break; } }
+  if(!doc) doc=desenharAceite(novo(), m, r, a, {logo, sig}, P, 0.72);
+  return doc.output('blob');
+}
+function desenharAceite(doc, m, r, a, img, P, k){
+  const W=210, H=297, M=10, CW=W-2*M;
+  const fs=(n)=>n*k, T=(s)=>pdfTxt(s||'-');
+  const mg={left:M, right:M, top:12, bottom:13}, fimPag=H-mg.bottom;
+  const base={fontSize:fs(8.5), cellPadding:1.3*k, lineColor:P.LIN, lineWidth:0.2, textColor:P.TXT, valign:'middle', overflow:'linebreak'};
+  const cab={...P.CAB, fontSize:fs(8.5)}, rot={fontStyle:'bold', fillColor:P.ROT, cellWidth:36*k};
+  const res=a.resumo||{}, itens=(Array.isArray(res.itens)?res.itens:[]).filter(Boolean);
+  const quando=dataHoraBR(a.assinado_em);
+  let y=pdfCabecalho(doc, P, k, {M, logo:img.logo, sub:'Vendas de produtos e máquinas - Aceite por link', titulo:'COMPROVANTE DE ACEITE', destaque:quando.slice(0,10)});
+  const linhas=[['Documento',T(a.titulo)], ['Emitido por',T(a.emitente)], ['Assinado por',T(a.assinante_nome)], ['CPF / CNPJ',T(fmtDoc(a.assinante_doc))], ['Data e hora',T(quando)]];
+  if(res.valor!=null && res.valor!=='') linhas.push(['Valor', pdfTxt(brl(res.valor)).replace(/ /g,' ')]);
+  if(res.pagamento) linhas.push(['Pagamento',T(res.pagamento)]);
+  doc.autoTable({startY:y, margin:mg, theme:'grid', body:linhas, styles:base, columnStyles:{0:rot}});
+  y=doc.lastAutoTable.finalY+3*k;
+  if(itens.length){ doc.autoTable({startY:y, margin:mg, theme:'grid', rowPageBreak:'avoid', head:[['ITENS']], body:itens.map(t=>[pdfTxt(t)]), styles:base, headStyles:cab}); y=doc.lastAutoTable.finalY+3*k; }
+  if(String(a.termos||'').trim()){ doc.autoTable({startY:y, margin:mg, theme:'grid', head:[['CONDIÇÕES ACEITAS']], body:[[pdfTxt(a.termos)]], styles:{...base, valign:'top'}, headStyles:cab}); y=doc.lastAutoTable.finalY+3*k; }
+  // declaração e assinatura
+  const bw=92*k, bh=30*k;
+  doc.setFont('helvetica','bold'); doc.setFontSize(fs(9));
+  const decl=doc.splitTextToSize(pdfTxt('"'+(a.declaracao||'Li e aceito as condições acima.')+'"'), CW);
+  const altDecl=decl.length*fs(9)*0.3528*1.25;
+  if(y+altDecl+bh+12*k>fimPag){ doc.addPage(); y=mg.top; }
+  doc.setTextColor(...P.TXT); doc.text(decl, M, y+3.2*k, {lineHeightFactor:1.25}); y+=altDecl+3*k;
+  doc.setDrawColor(...P.LIN); doc.setLineWidth(0.2); doc.rect(M, y, bw, bh, 'S');
+  if(img.sig){ const q=Math.min((bw-2)/img.sig.w, (bh-2)/img.sig.h), w=img.sig.w*q, h=img.sig.h*q; doc.addImage(img.sig.data,'PNG',M+(bw-w)/2,y+(bh-h)/2,w,h); }
+  doc.setFont('helvetica','bold'); doc.setFontSize(fs(9)); doc.setTextColor(...P.TXT); doc.text(T(a.assinante_nome), M+bw+5, y+8*k, {maxWidth:CW-bw-5});
+  doc.setFont('helvetica','normal'); doc.setFontSize(fs(8.5)); doc.setTextColor(...P.GR);
+  doc.text(pdfTxt(fmtDoc(a.assinante_doc)), M+bw+5, y+14*k);
+  doc.text(pdfTxt('Assinado na tela em '+quando), M+bw+5, y+19.5*k);
+  y+=bh+4*k;
+  // registro
+  const ev=['Assinatura eletrônica simples, feita na tela pelo link enviado por '+(a.emitente||'quem emitiu')+'. Não usa certificado digital.'];
+  if(a.assinante_ip) ev.push('Endereço de internet (IP): '+a.assinante_ip);
+  if(a.assinante_ua) ev.push('Aparelho e navegador: '+a.assinante_ua);
+  ev.push('Link: '+String(a.token||'').slice(0,10)+'... criado em '+dataHoraBR(a.criado_em)+(a.visto_em?', aberto em '+dataHoraBR(a.visto_em):''));
+  if(a.doc_nome) ev.push('Documento anexo: '+a.doc_nome+(a.doc_sha256?' (SHA-256 '+a.doc_sha256+')':''));
+  doc.autoTable({startY:y, margin:mg, theme:'grid', rowPageBreak:'avoid', head:[['REGISTRO DA ASSINATURA']], body:[[pdfTxt(ev.join('\n'))]], styles:{...base, fontSize:fs(7.8), valign:'top'}, headStyles:cab});
+  const n=doc.getNumberOfPages();
+  for(let i=1;i<=n;i++){ doc.setPage(i); doc.setFont('helvetica','normal'); doc.setFontSize(7); doc.setTextColor(...P.GR);
+    doc.text(pdfTxt(`BM Sistemas - Comprovante de aceite - ${m.nome}`), M, H-6); if(n>1) doc.text(`${i}/${n}`, W-M, H-6, {align:'right'}); }
+  return doc;
+}
+async function pdfAceite(m, r, a){
+  toast('Gerando PDF…',4000);
+  const estilo=pdfEstilo();
+  let blob; try{ blob=await montarPDFAceite(m, r, a, {estilo}); }catch(e){ alert('Não foi possível gerar o PDF: '+(e.message||e)); return; }
+  const nome=`Aceite-${String(a.assinado_em||'').slice(0,10)}-${String(a.assinante_nome||'comprador').replace(/[^\w-]+/g,'-')}.pdf`;
+  const file=new File([blob],nome,{type:'application/pdf'}), url=URL.createObjectURL(blob); $('#toast').hidden=true;
+  const body=abrir('Comprovante de aceite', `
+    ${pdfEstiloHTML(estilo)}
+    <div class="block pdf-ok"><b>📄 ${esc(nome)}</b><br><small>${(blob.size/1024).toFixed(0)} KB · A4 · ${estilo==='branco'?'fundo branco':'colorido'} · pronto para imprimir ou enviar</small></div>
+    <div class="stack">
+      <button class="btn pri" id="pShare">📤 Compartilhar PDF (WhatsApp, e-mail…)</button>
+      <a class="btn dark" id="pDown" href="${url}" download="${esc(nome)}">⬇️ Baixar PDF</a>
+      <a class="btn ghost" id="pOpen" href="${url}" target="_blank" rel="noopener">🖨️ Abrir para imprimir</a>
+      <button class="btn ghost" id="pVoltar">Voltar</button>
+    </div>`);
+  pdfEstiloLigar(body, ()=>pdfAceite(m, r, a));
+  $('#pVoltar',body).onclick=()=>detalheVenda(m, r);
+  if(!(navigator.canShare && navigator.canShare({files:[file]}))) $('#pShare',body).hidden=true;
+  $('#pShare',body).onclick=async()=>{ try{ await navigator.share({files:[file], title:'Comprovante de aceite'}); }catch(e){ if(e.name!=='AbortError') toast('Não foi possível compartilhar'); } };
 }
 
 /* ---------- modal ---------- */
@@ -2468,6 +2724,7 @@ $('#btnValores').onclick=()=>{ if(!(window.Cloud&&Cloud.isAdmin&&Cloud.isAdmin()
   const abreEq=()=>{ const e=(location.hash.match(/[#&]eq=([A-Za-z0-9_.~%-]+)/)||[])[1]; if(!e) return false;
     try{ localStorage.setItem('frota.atual',decodeURIComponent(e)); history.replaceState({},document.title,location.pathname+location.search); }catch(_){} return true; };
   abreEq();   // QR da etiqueta do equipamento
+  window.addEventListener('hashchange',()=>{ const t=(location.hash.match(/[#&]assinar=([A-Za-z0-9_-]{32,64})/)||[])[1]; if(t && t!==ASSINAR) location.reload(); });
   window.addEventListener('hashchange',()=>{ if(abreEq()){ atual=localStorage.getItem('frota.atual'); renderTabs(); renderMain(); } });
   const saved=localStorage.getItem('frota.atual');
   atual = (saved==='__home'||saved==='__alertas'||saved==='__docs'||saved==='__fab'||saved==='__almox'||saved==='__vendas'||maquinas.some(m=>m.id===saved)) ? saved : '__home';
@@ -2478,12 +2735,14 @@ $('#btnValores').onclick=()=>{ if(!(window.Cloud&&Cloud.isAdmin&&Cloud.isAdmin()
     onPasswordRecovery:()=>{ renderCloudBtn(); renderValoresBtn(); $('#tabs').innerHTML=''; renderLoginScreen(); formNovaSenha(); },
     onValoresLocked:()=>{ renderValoresBtn(); refresh(); },
     onPermissaoNegada:(n)=>{ toast(`${n} alteraç${n>1?'ões':'ão'} não permitida${n>1?'s':''}: só o administrador altera registros já lançados.`,5000); refresh(); },
-    onAuthChanged:async(sess)=>{ renderCloudBtn(); renderValoresBtn(); if(Cloud.isRecovery()){ $('#tabs').innerHTML=''; renderLoginScreen(); formNovaSenha(); return; } if(sess){ await Cloud.syncNow(); await refresh(); mostrarBanner(); if(Cloud.precisaTrocarSenha()) formNovaSenha(null,null,true); } else if(Cloud.isEnabled()){ renderLoginScreen(); } }
+    onAuthChanged:async(sess)=>{ renderCloudBtn(); renderValoresBtn(); if(Cloud.isRecovery()){ $('#tabs').innerHTML=''; renderLoginScreen(); formNovaSenha(); return; } if(sess){ await Cloud.syncNow(); await refresh(); mostrarBanner(); if(Cloud.precisaTrocarSenha()) formNovaSenha(null,null,true); } else if(Cloud.isEnabled() && !ASSINAR){ renderLoginScreen(); } }
   }) : {enabled:false};
   renderCloudBtn(); renderValoresBtn();
   const conv=(location.hash.match(/[#&]convite=([A-Za-z0-9_-]+)/)||[])[1];
   if(conv){ try{ history.replaceState({},document.title,location.pathname+location.search); }catch(_){} }
-  if(cloud.enabled && conv){
+  if(ASSINAR){
+    $('#tabs').innerHTML=''; telaAssinatura(ASSINAR);
+  }else if(cloud.enabled && conv){
     $('#tabs').innerHTML=''; if(!cloud.session) renderLoginScreen(); else { renderTabs(); renderMain(); }
     telaConvite(conv);
   }else if(cloud.enabled && cloud.recovery){
