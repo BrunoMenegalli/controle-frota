@@ -1,6 +1,6 @@
 'use strict';
 /* BM Sistemas — Controle de Frota — PWA offline. Dados ficam no aparelho (IndexedDB). */
-const APP_VERSION = '3.9.2';
+const APP_VERSION = '3.10.0';
 const MAX_PX = 1280, JPEG_Q = 0.8;
 
 /* Categorias: definem campos (série x chassi/placa), itens de vencimento e checklist da OS */
@@ -1575,6 +1575,7 @@ async function formRecibo(m, r, pre){
       <label class="f" style="margin-bottom:6px"><span>Assinatura de quem recebe</span></label>
       <div class="sigwrap" id="sigRec"></div>
       <label class="f" style="margin-bottom:6px"><span>Assinatura de quem paga <em>(opcional)</em></span></label>
+      ${pagAssinado(r)?`<p class="note">Pagador já assinou digitalmente (${esc(ASS_PAG_MODO[r.assinaturaPagTipo])}). Se você alterar o recibo, essa assinatura sai.</p>`:''}
       <div class="sigwrap" id="sigPag"></div>
       <br><button class="btn pri" type="submit">💾 Salvar recibo</button>
     </form>`);
@@ -1592,19 +1593,72 @@ async function formRecibo(m, r, pre){
     if(!f.recebedor.value.trim()){ toast('Informe quem recebeu'); f.recebedor.focus(); return; }
     if(!f.referente.value.trim()){ toast('Informe a que se refere o pagamento'); f.referente.focus(); return; }
     if(sRec.vazio() && !confirm('O recibo está sem a assinatura de quem recebeu. Salvar mesmo assim?')) return;
+    if(ed && pagAssinado(r) && !confirm('Este recibo tem a assinatura digital do pagador. Ao salvar a alteração ela sai, e é preciso assinar de novo. Continuar?')) return;
     const numero = ed ? r.numero : await proximoNumeroRecibo();
     const obj={...r, id:r.id||uid(), tipo:'recibo', numero, maquinaId:m.id, data:f.data.value||hoje(), valor,
       recebedor:f.recebedor.value.trim(), recebedorDoc:f.recebedorDoc.value.trim(), pagador:f.pagador.value.trim(),
       referente:f.referente.value.trim(), forma:f.forma.value, osRef:parseInt(f.osRef.value,10)||null, cidade:f.cidade.value.trim(),
       observacoes:f.obs.value.trim(), fotosMaquina:pComp.get(), assinaturaResp:await sRec.get(), assinaturaMec:await sPag.get(),
       criadoEm:r.criadoEm||Date.now(), atualizadoEm:Date.now()};
+    for(const k of ASS_PAG_CAMPOS) delete obj[k];
     try{ await saveRecord('revisoes',obj); }catch(err){ alert('Erro ao salvar: '+err); return; }
     toast(ed?`Recibo ${pad4(numero)} atualizado ✔`:`Recibo ${pad4(numero)} salvo ✔`);
     await refresh(); detalheRecibo(m,obj);
   };
 }
-function detalheRecibo(m,r){
+/* ---------- Assinatura digital do pagador no recibo ----------
+ * Fica só em campos do recibo: assinaturaPagTipo, assinaturaPagNome, assinaturaPagEm e assinaturaPagCodigo.
+ * O carimbo é desenhado na hora, a partir deles (não há imagem guardada).
+ * Tipos: 'pin' = o administrador digitou o PIN no app; 'comando' = o administrador mandou assinar e o registro foi gravado fora do app.
+ * O carimbo sempre diz qual dos dois foi. Alterar o recibo tira a assinatura. */
+const ASS_PAG_CAMPOS = ['assinaturaPagTipo','assinaturaPagNome','assinaturaPagEm','assinaturaPagCodigo'];
+const ASS_PAG_MODO = {pin:'confirmado com PIN', comando:'por comando'};
+const ASS_PAG_CURTO = {pin:'PIN', comando:'por comando'};
+const pagAssinado = (r)=> !!(r && ASS_PAG_MODO[r.assinaturaPagTipo]);
+async function codigoAssinatura(dado){
+  let c='';
+  try{ const h=await crypto.subtle.digest('SHA-256', new TextEncoder().encode(dado)); c=Array.from(new Uint8Array(h)).slice(0,4).map(b=>b.toString(16).padStart(2,'0')).join('').toUpperCase(); }
+  catch(_){ c=Math.random().toString(16).slice(2,10).toUpperCase(); }
+  return c.slice(0,4)+'-'+c.slice(4,8);
+}
+async function carimboPagador(r){
+  const W=900,H=300, cv=document.createElement('canvas'); cv.width=W; cv.height=H; const c=cv.getContext('2d');
+  const nome=r.assinaturaPagNome||'Administrador';
+  c.fillStyle='#fff'; c.fillRect(0,0,W,H);
+  c.strokeStyle='#14284b'; c.lineWidth=6; c.strokeRect(8,8,W-16,H-16);
+  c.fillStyle='#14284b'; c.font='bold 34px Helvetica, Arial, sans-serif'; c.fillText('✔ ASSINADO DIGITALMENTE', 36, 66);
+  c.fillStyle='#000'; let px=58; do{ c.font=`italic bold ${px}px Georgia, "Times New Roman", serif`; if(c.measureText(nome).width<=W-72) break; px-=2; }while(px>24);
+  c.fillText(nome, 36, 148);
+  c.fillStyle='#333'; c.font='26px Helvetica, Arial, sans-serif';
+  c.fillText(`Administrador · BM Sistemas · ${ASS_PAG_MODO[r.assinaturaPagTipo]}`, 36, 200);
+  c.fillText(`${dtBR(r.assinaturaPagEm)} · código ${r.assinaturaPagCodigo||''}`, 36, 244);
+  c.fillStyle='#f2b705'; c.fillRect(36, 262, 240, 8);
+  return await new Promise(res=>cv.toBlob(res,'image/png'));
+}
+async function formAssinarRecibo(m, rv){
+  const r = await getOne('revisoes', rv.id) || rv;
+  if(!souAdmin() || pagAssinado(r) || !(window.Cloud&&Cloud.isEnabled&&Cloud.isEnabled())) return;
+  const nome=(Cloud.nomeUsuario&&Cloud.nomeUsuario())||'Administrador';
+  const body=abrir(`Assinar recibo ${pad4(r.numero)}`, `
+    <div class="block"><small>${esc(m.nome)}</small><b>Recibo ${pad4(r.numero)}</b> · ${brl(r.valor)}<br>${esc(r.recebedor||'—')} · ${esc(r.referente||'')}</div>
+    <p class="note">Sua assinatura digital sai no campo do pagador como <b>${esc(nome)}</b> — "Assinado digitalmente", com data, hora e código. A assinatura de quem recebeu não muda.</p>
+    <input class="in" id="arPin" type="password" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="Seu PIN">
+    <div class="stack mt8"><button class="btn pri" id="arOk">🔐 Assinar com PIN</button><button class="btn ghost" id="arVoltar">Voltar</button></div>`);
+  $('#arVoltar',body).onclick=()=>detalheRecibo(m,r);
+  $('#arOk',body).onclick=async e=>{
+    const pin=$('#arPin',body).value.trim(); if(!/^\d{4,6}$/.test(pin)){ toast('Digite o PIN (4 a 6 dígitos)'); return; }
+    const b=e.target; b.disabled=true; b.textContent='Conferindo PIN…';
+    try{ await Cloud.unlockValores(pin); }catch(err){ b.disabled=false; b.textContent='🔐 Assinar com PIN'; toast(err.message||String(err)); return; }
+    const quando=agoraLocal(), email=(Cloud.getUser&&Cloud.getUser()?.email)||'';
+    const obj={...r, assinaturaPagTipo:'pin', assinaturaPagNome:nome, assinaturaPagEm:quando, assinaturaPagCodigo:await codigoAssinatura(`${r.id}|pag|${email}|${quando}|pin`)};
+    try{ await saveRecord('revisoes',obj); }catch(err){ alert('Erro ao salvar: '+err); return; }
+    toast(`Recibo ${pad4(r.numero)} assinado ✔`); await refresh(); detalheRecibo(m,obj);
+  };
+}
+async function detalheRecibo(m,r){
   const comp=(r.fotosMaquina||[]);
+  const assPag=pagAssinado(r) ? await carimboPagador(r) : r.assinaturaMec;
+  const podeAssinar=souAdmin() && !pagAssinado(r) && !!(window.Cloud&&Cloud.isEnabled&&Cloud.isEnabled());
   const body=abrir(`Recibo ${pad4(r.numero)} — ${m.nome}`, `
     <div class="rec-valor"><small>Valor recebido</small><b>${brl(r.valor)}</b><span>${esc(extenso(r.valor))}</span></div>
     <dl class="kv">
@@ -1617,15 +1671,17 @@ function detalheRecibo(m,r){
     <div class="block"><small>Referente a</small>${esc(r.referente||'—')}</div>
     ${r.observacoes?`<div class="block"><small>Observações</small>${esc(r.observacoes)}</div>`:''}
     ${comp.length?`<div class="gallery">${comp.map((b,i)=>`<figure><img ${imgAttr(b)} alt="Comprovante ${i+1}"><figcaption>Comprovante ${i+1}</figcaption></figure>`).join('')}</div>`:''}
-    <div class="sigs">${[[r.assinaturaResp,'Recebedor',r.recebedor],[r.assinaturaMec,'Pagador',r.pagador]].map(([b,t,n])=>`<div>${b?`<img ${imgAttr(b)} alt="">`:'<div class="nosig">sem assinatura</div>'}<span>${esc(n||'—')}</span><small>${t}</small></div>`).join('')}</div>
+    <div class="sigs">${[[r.assinaturaResp,'Recebedor',r.recebedor],[assPag,pagAssinado(r)?`Pagador · assinado digitalmente (${ASS_PAG_CURTO[r.assinaturaPagTipo]})`:'Pagador',r.pagador]].map(([b,t,n])=>`<div>${b?`<img ${imgAttr(b)} alt="">`:'<div class="nosig">sem assinatura</div>'}<span>${esc(n||'—')}</span><small>${t}</small></div>`).join('')}</div>
     <div class="stack">
-      <button class="btn pri" id="bPDF">📄 Gerar PDF</button>
+      ${podeAssinar?`<button class="btn pri" id="bAssPag">🔐 Assinar com PIN (pagador)</button>`:''}
+      <button class="btn ${podeAssinar?'ghost':'pri'}" id="bPDF">📄 Gerar PDF</button>
       <button class="btn dark" id="bShare">📤 Compartilhar resumo</button>
       <button class="btn ghost" id="bDocsRec">📁 Documentos deste recibo${nDocsDe(m,r)?` (${nDocsDe(m,r)})`:''}</button>
       <div class="btn-row"><button class="btn ghost" id="bEdit">✎ Editar</button><button class="btn danger" id="bDel">🗑️ Excluir</button></div>
     </div>`);
   body.querySelectorAll('.gallery img').forEach(i=>i.onclick=()=>verFoto(i.src));
   $('#bPDF',body).onclick=()=>pdfRecibo(m,r);
+  if($('#bAssPag',body)) $('#bAssPag',body).onclick=()=>formAssinarRecibo(m,r);
   $('#bDocsRec',body).onclick=()=>listaArquivos(m, r);
   $('#bShare',body).onclick=()=>compartilharTexto(resumoRecibo(m,r), 'Recibo '+pad4(r.numero));
   if(!podeLancar()) body.querySelector('#bEdit')?.closest('.btn-row')?.remove();
@@ -1642,7 +1698,7 @@ async function montarPDFRecibo(m, r, opts){
   const doc = new jsPDF({unit:'mm', format:'a4', compress:true});
   const W=210, H=297, M=14, CW=W-2*M;
   const P=pdfPaleta((opts&&opts.estilo)||pdfEstilo()), NAVY=P.NAVY, AMB=P.AMB, GR=P.GR;
-  const [logo, sRec, sPag] = await Promise.all([imgData('icons/icon-192.png',192,'image/png'), imgData(r.assinaturaResp,900,'image/png'), imgData(r.assinaturaMec,900,'image/png')]);
+  const [logo, sRec, sPag] = await Promise.all([imgData('icons/icon-192.png',192,'image/png'), imgData(r.assinaturaResp,900,'image/png'), imgData(pagAssinado(r) ? await carimboPagador(r) : r.assinaturaMec,900,'image/png')]);
   let y=pdfCabecalho(doc, P, 1, {M, logo, sub:'Controle de Frota - Recibo de Pagamento', titulo:'RECIBO', numero:r.numero, t:{hb:27, logo:18, f1:17, f2:9, f3:12, f4:20}})+5;
   // caixa do valor
   if(P.br){ doc.setDrawColor(0,0,0); doc.setLineWidth(0.4); doc.roundedRect(W-M-70,y,70,16,2,2,'S'); }
@@ -1669,12 +1725,14 @@ async function montarPDFRecibo(m, r, opts){
   // assinaturas
   if(y+44>H-14){ doc.addPage(); y=24; }
   const sw=(CW-14)/2;
-  [[sRec,r.recebedor,'Recebedor'+(r.recebedorDoc?' - '+r.recebedorDoc:'')],[sPag,r.pagador,'Pagador']].forEach(([s,nome,papel],k)=>{
+  const extraPag=pagAssinado(r) ? `${r.assinaturaPagNome||'Administrador'} - assinado digitalmente (${ASS_PAG_CURTO[r.assinaturaPagTipo]}), código ${r.assinaturaPagCodigo||''}` : '';
+  [[sRec,r.recebedor,'Recebedor'+(r.recebedorDoc?' - '+r.recebedorDoc:''),''],[sPag,r.pagador,'Pagador',extraPag]].forEach(([s,nome,papel,extra],k)=>{
     const x=M+k*(sw+14);
     if(s){ const bh2=24, k2=Math.min(sw/s.w, bh2/s.h), w=s.w*k2, h=s.h*k2; doc.addImage(s.data,s.fmt,x+(sw-w)/2,y+(bh2-h),w,h); }
     doc.setDrawColor(...P.TXT); doc.setLineWidth(0.3); doc.line(x,y+26,x+sw,y+26);
     doc.setFont('helvetica','bold'); doc.setFontSize(10); doc.setTextColor(...P.TXT); doc.text(pdfTxt(nome||'________________________'),x+sw/2,y+31,{align:'center'});
     doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor(...GR); doc.text(pdfTxt(papel),x+sw/2,y+35.5,{align:'center'});
+    if(extra){ const t=pdfTxt(extra); let f=7.5; doc.setFontSize(f); while(doc.getTextWidth(t)>sw && f>5){ f-=0.25; doc.setFontSize(f); } doc.text(t,x+sw/2,y+39.5,{align:'center'}); }
   });
   y+=44;
   // comprovantes

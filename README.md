@@ -54,6 +54,12 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 - **Assistente:** lança e corrige equipamentos, documentos, revisões, OS, recibos, compras e saídas. Não vê custos, não finaliza OS, não altera OS finalizada e não exclui nada.
 - Regras no banco em `supabase/papel-assistente.sql` (já aplicado). Em **Gerenciar acessos** dá para liberar como Membro ou Assistente.
 
+## v3.10.0 — Assinatura digital do pagador no recibo
+
+- No recibo apareceu o botão **🔐 Assinar com PIN (pagador)**, só para o administrador. O campo do pagador passa a mostrar o carimbo **"Assinado digitalmente"**, com nome, data, hora e código, na tela e no PDF. A assinatura de quem recebeu não muda.
+- A assinatura fica em campos do recibo (`assinaturaPagTipo`, `assinaturaPagNome`, `assinaturaPagEm`, `assinaturaPagCodigo`) e o carimbo é desenhado a partir deles. Há dois tipos, e o carimbo diz qual foi: **PIN** (digitado no app) e **por comando** (o administrador mandou assinar e o registro foi gravado fora do app).
+- Alterar um recibo assinado tira a assinatura digital do pagador, com aviso antes; é preciso assinar de novo.
+
 ## v3.9.2 — Compra com mão de obra
 
 - Na compra de peça, o quadro passou a se chamar **O que foi comprado / serviços**, na tela e no PDF, para caber a mão de obra de instalação lançada junto com a peça.
