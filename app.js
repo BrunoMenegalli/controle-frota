@@ -1,6 +1,6 @@
 'use strict';
 /* BM Sistemas — Controle de Frota — PWA offline. Dados ficam no aparelho (IndexedDB). */
-const APP_VERSION = '3.8.2';
+const APP_VERSION = '3.8.3';
 const MAX_PX = 1280, JPEG_Q = 0.8;
 
 /* Categorias: definem campos (série x chassi/placa), itens de vencimento e checklist da OS */
@@ -199,13 +199,32 @@ function financePayload(obj){
   if(!has) return null;
   return {custo:obj.custo,maoObra:obj.maoObra,totalPecas:obj.totalPecas,pecas:obj.pecas,notasFiscais:obj.notasFiscais};
 }
+/* Cadeado: administrador logado na nuvem, mas sem o PIN digitado nesta sessão. Nessa situação o app não envia valores. */
+function cadeadoFechado(){ return !!(window.Cloud && Cloud.isEnabled && Cloud.isEnabled() && Cloud.isAdmin && Cloud.isAdmin() && !valoresLiberados()); }
+function valorDigitado(obj){
+  if(!obj) return 0;
+  const n=v=>{ v=Number(v); return isFinite(v)&&v>0?v:0; };
+  let t=Math.max(n(obj.custo), n(obj.maoObra)+n(obj.totalPecas));
+  if(!t && Array.isArray(obj.pecas)) t=obj.pecas.reduce((a,p)=>a+(p&&typeof p==='object'? n(p.unit??p.valor??p.preco)*(n(p.qtd)||1) : 0),0);
+  return t;
+}
+function avisoCadeadoHTML(id){ return `<div class="err-box" style="font-weight:500">🔒 <b>Cadeado fechado.</b> Valor digitado agora não é gravado. Abra o cadeado antes de preencher. <button type="button" class="lnk" id="${id}">Abrir cadeado</button></div>`; }
+function avisoValorNaoGravado(v){
+  const body=abrir('Valor não gravado', `
+    <div class="err-box">O lançamento foi salvo, mas o valor de <b>${brl(v)}</b> <b>não foi gravado</b>, porque o cadeado estava fechado.</div>
+    <p class="note">Para incluir o valor: abra o cadeado com o PIN, abra o lançamento no histórico, toque em editar e digite o valor de novo.</p>
+    <button class="btn pri" id="bCadAv">🔓 Abrir cadeado agora</button>`);
+  $('#bCadAv',body).onclick=()=>formDesbloquearValores();
+}
 async function saveRecord(store, obj){
   obj.atualizadoEm=Date.now();
   if(store==='revisoes'){
     const fin=valoresLiberados()?financePayload(obj):null;
+    const perdido=(!fin && cadeadoFechado())?valorDigitado(obj):0;
     const stripped=semFinanceiro({...obj});
     await put(store,stripped);
     if(window.Cloud) await Cloud.enqueue(store,stripped.id,'put',stripped.atualizadoEm, fin?{finance:fin}:undefined);
+    if(perdido>0) setTimeout(()=>avisoValorNaoGravado(perdido),700);
   }else{
     await put(store,obj);
     if(window.Cloud) await Cloud.enqueue(store,obj.id,'put',obj.atualizadoEm);
@@ -672,12 +691,13 @@ function formRevisao(m, r){
   const ed = !!r; r = r || {};
   const body = abrir(ed?'Editar revisão':'Nova revisão — '+m.nome, `
     <form id="fRev" autocomplete="off">
+      ${cadeadoFechado()?avisoCadeadoHTML('bCadRev'):''}
       <label class="f"><span>Data</span><input class="in" type="date" name="data" required value="${esc(r.data||hoje())}"></label>
       <label class="f"><span>${medidorNome(m)} <em>(${unidade(m)==='h'?'horas':'km'})</em></span><input class="in" name="leitura" inputmode="decimal" placeholder="Ex.: ${unidade(m)==='h'?'12.540':'185.300'}" value="${r.leitura!=null?esc(String(r.leitura).replace('.',',')):''}"></label>
       <div class="f"><label class="f" style="margin-bottom:6px"><span>Foto do ${medidorNome(m).toLowerCase()}</span></label><div class="photo-pick" id="pMed"></div></div><br>
       <div class="f"><label class="f" style="margin-bottom:6px"><span>Fotos da máquina</span></label><div class="photo-pick" id="pMaq"></div></div><br>
       <label class="f"><span>Mecânico</span><input class="in" name="mecanico" list="dlMec" placeholder="Nome do mecânico" value="${esc(r.mecanico||'')}"><datalist id="dlMec"></datalist></label>
-      <label class="f"><span>Custo total (R$)</span><input class="in" name="custo" inputmode="decimal" placeholder="0,00" value="${r.custo?esc(Number(r.custo).toFixed(2).replace('.',',')):''}"></label>
+      ${cadeadoFechado()?'':(!souAdmin()?`<p class="note">O custo é lançado pelo administrador.</p>`:`<label class="f"><span>Custo total (R$)</span><input class="in" name="custo" inputmode="decimal" placeholder="0,00" value="${r.custo?esc(Number(r.custo).toFixed(2).replace('.',',')):''}"></label>`)}
       <label class="f"><span>O que foi trocado / serviços <em>(um por linha)</em></span><textarea class="in" name="trocado" rows="4" placeholder="Ex.: Óleo do motor&#10;Filtro de óleo">${esc(r.trocado||'')}</textarea>
         <div class="chips">${PECAS.map(p=>`<button type="button" class="chip" data-p="${esc(p)}">＋ ${esc(p)}</button>`).join('')}</div></label>
       <label class="f"><span>Observações</span><textarea class="in" name="obs" rows="3" placeholder="Algo a mais? Próxima revisão, defeitos…">${esc(r.observacoes||'')}</textarea></label>
@@ -686,12 +706,13 @@ function formRevisao(m, r){
   const pMed = photoPicker($('#pMed',body),{multi:false, initial:r.fotoMedidor?[r.fotoMedidor]:[], label:'Câmera'});
   const pMaq = photoPicker($('#pMaq',body),{multi:true, initial:r.fotosMaquina||[], label:'Câmera'});
   fillMecanicos($('#dlMec',body));
+  if($('#bCadRev',body)) $('#bCadRev',body).onclick=()=>formDesbloquearValores(null, ()=>formRevisao(m, ed?r:undefined));
   const ta=body.querySelector('[name=trocado]');
   body.querySelectorAll('.chip').forEach(c=>c.onclick=()=>{ const v=ta.value.replace(/\s+$/,''); ta.value=(v?v+'\n':'')+c.dataset.p; });
   $('#fRev',body).onsubmit=async(e)=>{
     e.preventDefault(); const f=e.target;
     const obj = { ...r, id:r.id||uid(), maquinaId:m.id, data:f.data.value||hoje(), leitura:parseLeitura(f.leitura.value),
-      fotoMedidor:pMed.get()[0]||null, fotosMaquina:pMaq.get(), mecanico:f.mecanico.value.trim(), custo:parseValor(f.custo.value),
+      fotoMedidor:pMed.get()[0]||null, fotosMaquina:pMaq.get(), mecanico:f.mecanico.value.trim(), custo:f.custo?parseValor(f.custo.value):null,
       trocado:f.trocado.value.trim(), observacoes:f.obs.value.trim(), criadoEm:r.criadoEm||Date.now(), atualizadoEm:Date.now() };
     try{ await saveRecord('revisoes',obj); }catch(err){ alert('Erro ao salvar: '+err); return; }
     fechar(); toast(ed?'Revisão atualizada ✔':'Revisão salva ✔'); await refresh();
@@ -791,6 +812,7 @@ async function formOS(m, r){
   const veic = isVeic(m);
   const body = abrir(ed?`Editar OS ${pad4(r.numero)}`:`Nova OS — ${m.nome}`, `
     <form id="fOS" autocomplete="off" novalidate>
+      ${cadeadoFechado()?avisoCadeadoHTML('bCadOS'):''}
       <div class="os-head"><img ${imgAttr(m.foto)} alt=""><div><small>Ordem de Serviço</small><b>Nº ${pad4(numPrev)}</b><span>${esc(m.nome)} · ${esc(m.tipo||'')}</span>
         <span>${m.ano?'Ano '+esc(m.ano)+' · ':''}${veic?(m.placa?'Placa '+esc(m.placa)+' · ':'')+(m.chassi?'Chassi '+esc(m.chassi):''):(m.serie?'Série '+esc(m.serie):'')}</span></div></div>
       <div class="grid2">
@@ -836,6 +858,7 @@ async function formOS(m, r){
   const sMec = sigPad($('#sigMec',body), r.assinaturaMec);
   const sResp = sigPad($('#sigResp',body), r.assinaturaResp);
   const f=$('#fOS',body);
+  if($('#bCadOS',body)) $('#bCadOS',body).onclick=()=>formDesbloquearValores(null, ()=>formOS(m, ed?r:undefined));
 
   function renderCk(){
     $('#ckList',body).innerHTML = check.map((c,i)=>`<div class="ck ${c.st}" data-i="${i}"><div class="ck-top"><span>${esc(c.item)}</span>
@@ -1596,7 +1619,7 @@ function renderValoresBtn(){
   btn.className='cloud-btn '+(on?'ok':'');
   btn.textContent = on ? '🔓 Ocultar valores' : '🔒 Mostrar valores';
 }
-function formDesbloquearValores(msg){
+function formDesbloquearValores(msg, depois){
   const body=abrir('Mostrar valores', `
     <p class="note">Os valores ficam ocultos como <b>R$ ****</b>. Digite o PIN do administrador para ver. A liberação vale só nesta sessão, por cerca de 10 minutos, ou até fechar o app.</p>
     ${msg?`<div class="err-box">${esc(msg)}</div>`:''}
@@ -1609,7 +1632,8 @@ function formDesbloquearValores(msg){
     try{
       await Cloud.unlockValores(f.pin.value);
       fechar(); toast('Valores liberados por 10 minutos'); renderValoresBtn(); await refresh();
-    }catch(err){ formDesbloquearValores(err.message||String(err)); }
+      if(typeof depois==='function') depois();
+    }catch(err){ formDesbloquearValores(err.message||String(err), depois); }
   };
 }
 function formAlterarPin(msg){

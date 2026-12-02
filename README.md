@@ -54,6 +54,12 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 - **Assistente:** lança e corrige equipamentos, documentos, revisões, OS, recibos, compras e saídas. Não vê custos, não finaliza OS, não altera OS finalizada e não exclui nada.
 - Regras no banco em `supabase/papel-assistente.sql` (já aplicado). Em **Gerenciar acessos** dá para liberar como Membro ou Assistente.
 
+## v3.8.3 — Valor não some mais com o cadeado fechado
+
+- Com o cadeado fechado, o app aceitava o custo digitado e descartava sem avisar. Agora a **revisão rápida** não mostra o campo de custo nessa situação e, junto com a **OS**, exibe no topo o aviso "Cadeado fechado", com o botão **Abrir cadeado** (pede o PIN e volta para o formulário).
+- Se mesmo assim um lançamento for salvo com valor e o cadeado fechado, aparece a janela **Valor não gravado**, com a quantia que ficou de fora e o caminho para incluir.
+- Para quem não é administrador, a revisão rápida informa que o custo é lançado pelo administrador.
+
 ## v3.8.2 — Layout para computador
 
 - Em janela larga (a partir de 1000 px), as abas viram um **menu lateral** com rolagem vertical, a tela inicial mostra mais equipamentos por linha e a página do equipamento se divide em **duas colunas** (foto, botões e dados à esquerda; documentos, arquivos e histórico à direita).
