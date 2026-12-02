@@ -54,6 +54,12 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 - **Assistente:** lança e corrige equipamentos, documentos, revisões, OS, recibos, compras e saídas. Não vê custos, não finaliza OS, não altera OS finalizada e não exclui nada.
 - Regras no banco em `supabase/papel-assistente.sql` (já aplicado). Em **Gerenciar acessos** dá para liberar como Membro ou Assistente.
 
+## v3.12.0 — Compra e revisão no padrão do recibo: valor total e assinatura
+
+- O PDF da **compra** e da **revisão** (lançamento simples) passou a seguir o padrão do recibo: caixa **VALOR TOTAL** em destaque e, no fim, a **assinatura do administrador** (carimbo digital, ou linha em branco para assinar à mão).
+- **🔐 Assinar com PIN** também no lançamento simples, só para o administrador. Vale a mesma regra do recibo: a assinatura fica em campos do registro, pode ser por PIN ou por comando, e sai com aviso se os dados forem alterados.
+- **Fundo branco passa a ser o padrão** do PDF. Quem escolher "Colorido" na janela do PDF continua com colorido naquele aparelho.
+
 ## v3.11.1 — Assinatura do pagador não sai ao colher a do recebedor
 
 - No recibo já assinado digitalmente pelo pagador, colher a assinatura de quem recebeu ou anexar comprovante não tira mais a assinatura digital. Ela só sai, com aviso, quando algum dado do recibo muda (valor, data, recebedor, pagador, referente, forma, OS, cidade ou observações).

@@ -1,6 +1,6 @@
 'use strict';
 /* BM Sistemas — Controle de Frota — PWA offline. Dados ficam no aparelho (IndexedDB). */
-const APP_VERSION = '3.11.1';
+const APP_VERSION = '3.12.0';
 const MAX_PX = 1280, JPEG_Q = 0.8;
 
 /* Categorias: definem campos (série x chassi/placa), itens de vencimento e checklist da OS */
@@ -781,6 +781,10 @@ function formRevisao(m, r){
       fotoMedidor:pMed.get()[0]||null, fotosMaquina:pMaq.get(), mecanico:f.mecanico.value.trim(), custo:f.custo?parseValor(f.custo.value):null,
       natureza:f.natureza.value, fornecedor:f.fornecedor.value.trim(),
       trocado:f.trocado.value.trim(), observacoes:f.obs.value.trim(), criadoEm:r.criadoEm||Date.now(), atualizadoEm:Date.now() };
+    if(ed && pagAssinado(r) && ((Number(obj.custo)||0)!==(Number(r.custo)||0) || ['data','leitura','mecanico','fornecedor','natureza','trocado','observacoes'].some(k=>String(obj[k]??'')!==String(r[k]??'')))){
+      if(!confirm('Este lançamento tem a sua assinatura digital. Ao salvar a alteração nos dados ela sai, e é preciso assinar de novo. Continuar?')) return;
+      for(const k of ASS_PAG_CAMPOS) delete obj[k];
+    }
     let nDoc=0;
     try{ await saveRecord('revisoes',obj); nDoc=await anexarAoRegistro(m,obj,f); }catch(err){ alert('Erro ao salvar: '+err); return; }
     fechar(); toast((ed?'Revisão atualizada ✔':'Revisão salva ✔')+(nDoc?` · ${nDoc} documento${nDoc>1?'s':''} anexado${nDoc>1?'s':''}`:'')); await refresh();
@@ -797,8 +801,10 @@ function resumoTexto(m,r){
   if(r.observacoes) l.push('', '*Obs.:* '+r.observacoes);
   return l.filter(x=>x!=='' || true).join('\n').replace(/\n{3,}/g,'\n\n');
 }
-function detalhe(m,r){
+async function detalhe(m,r){
   if(!r) return; r=recVis(r);
+  const carimbo=pagAssinado(r) ? await carimboPagador(r) : null;
+  const podeAssinar=souAdmin() && !pagAssinado(r) && !!(window.Cloud&&Cloud.isEnabled&&Cloud.isEnabled());
   const fotos=[...(r.fotoMedidor?[{b:r.fotoMedidor,c:medidorNome(m)}]:[]), ...(r.fotosMaquina||[]).map((b,i)=>({b,c:'Máquina '+(i+1)}))];
   const body=abrir(`${m.nome} — ${dataBR(r.data)}`, `
     ${fotos.length?`<div class="gallery">${fotos.map(f=>`<figure><img ${imgAttr(f.b)} alt="${esc(f.c)}"><figcaption>${esc(f.c)}</figcaption></figure>`).join('')}</div>`:''}
@@ -811,8 +817,10 @@ function detalhe(m,r){
     </dl>
     <div class="block"><small>${r.natureza==='compra'?'O que foi comprado / serviços':'O que foi trocado / serviços'}</small>${esc(r.trocado||'—')}</div>
     ${r.observacoes?`<div class="block"><small>Observações</small>${esc(r.observacoes)}</div>`:''}
+    ${carimbo?`<div class="sigs"><div><img ${imgAttr(carimbo)} alt=""><span>${esc(r.assinaturaPagNome||'Administrador')}</span><small>Administrador · assinado digitalmente (${ASS_PAG_CURTO[r.assinaturaPagTipo]})</small></div></div>`:''}
     <div class="stack">
-      <button class="btn pri" id="bPDFReg">📄 Gerar PDF</button>
+      ${podeAssinar?`<button class="btn pri" id="bAssReg">🔐 Assinar com PIN</button>`:''}
+      <button class="btn ${podeAssinar?'ghost':'pri'}" id="bPDFReg">📄 Gerar PDF</button>
       <button class="btn dark" id="bShare">📤 Compartilhar</button>
       <button class="btn ghost" id="bDocsRev">📁 Documentos ${r.natureza==='compra'?'desta compra':'desta revisão'}${nDocsDe(m,r)?` (${nDocsDe(m,r)})`:''}</button>
       <div class="btn-row"><button class="btn ghost" id="bEdit">✎ Editar</button><button class="btn danger" id="bDel">🗑️ Excluir</button></div>
@@ -820,6 +828,7 @@ function detalhe(m,r){
   body.querySelectorAll('.gallery img').forEach(i=>i.onclick=()=>verFoto(i.src));
   $('#bDocsRev',body).onclick=()=>listaArquivos(m, r);
   $('#bPDFReg',body).onclick=()=>pdfRegistro(m,r);
+  if($('#bAssReg',body)) $('#bAssReg',body).onclick=()=>formAssinarAdm(m,r);
   if(!podeLancar()) body.querySelector('#bEdit')?.closest('.btn-row')?.remove();
   else $('#bEdit',body).onclick=()=>formRevisao(m,r);
   if(!souAdmin()) body.querySelector('#bDel')?.remove();
@@ -1200,7 +1209,7 @@ function brlPDF(n){ return valoresVisiveis() ? pdfTxt(brl(n)).replace(/\u00a0/g,
 
 /* Estilo do PDF: 'cor' (tela, WhatsApp) ou 'branco' (impressão: fundo branco, sem áreas pintadas).
  * A escolha fica guardada no aparelho e vale para a OS e para o recibo. */
-function pdfEstilo(){ try{ return localStorage.getItem('frota.pdfEstilo')==='branco' ? 'branco' : 'cor'; }catch(_){ return 'cor'; } }
+function pdfEstilo(){ try{ return localStorage.getItem('frota.pdfEstilo')==='cor' ? 'cor' : 'branco'; }catch(_){ return 'branco'; } }
 function setPdfEstilo(v){ try{ localStorage.setItem('frota.pdfEstilo', v==='branco'?'branco':'cor'); }catch(_){} }
 function pdfPaleta(estilo){
   const br = estilo==='branco', LIN = br ? [110,110,110] : [209,213,219];
@@ -1427,9 +1436,10 @@ async function montarPDFRegistro(m, r, opts){
   r=recVis(r);
   const P=pdfPaleta((opts&&opts.estilo)||pdfEstilo());
   const jsPDF = await ensurePDF();
-  const [logo, foto, fMed] = await Promise.all([imgData('icons/icon-192.png',192,'image/png'), imgData(m.foto,900), imgData(r.fotoMedidor,900)]);
+  const [logo, foto, fMed, sAdm] = await Promise.all([imgData('icons/icon-192.png',192,'image/png'), imgData(m.foto,900), imgData(r.fotoMedidor,900),
+    imgData(pagAssinado(r) ? await carimboPagador(r) : null,900,'image/png')]);
   const fotosMaq = (await Promise.all((r.fotosMaquina||[]).slice(0,6).map(b=>imgData(b,900)))).filter(Boolean);
-  const img={logo, foto, fMed, fotosMaq};
+  const img={logo, foto, fMed, fotosMaq, sAdm};
   const novo=()=>new jsPDF({unit:'mm', format:'a4', compress:true});
   let doc=null;
   for(const k of [1.12, 1.06, 1, 0.94, 0.88, 0.82, 0.78]){ const d=desenharRegistro(novo(), m, r, img, P, k); if(d.getNumberOfPages()===1){ doc=d; break; } }
@@ -1465,14 +1475,20 @@ function desenharRegistro(doc, m, r, img, P, k){
     const q=Math.min((bw-1)/img.foto.w,(bh-1)/img.foto.h), w=img.foto.w*q, h=img.foto.h*q; doc.addImage(img.foto.data,'JPEG',M+(bw-w)/2,y+(bh-h)/2,w,h); }
   y+=bh+3*k;
 
-  // O que foi comprado / trocado, com o custo total
+  // Caixa do valor total, como no recibo
+  { const cw=70*k, ch=15*k, x=W-M-cw;
+    if(P.br){ doc.setDrawColor(0,0,0); doc.setLineWidth(0.4); doc.roundedRect(x,y,cw,ch,2,2,'S'); }
+    else { doc.setFillColor(254,243,199); doc.setDrawColor(...P.AMB); doc.setLineWidth(0.3); doc.roundedRect(x,y,cw,ch,2,2,'FD'); }
+    doc.setTextColor(...P.NAVY); doc.setFont('helvetica','bold'); doc.setFontSize(fs(8.5)); doc.text('VALOR TOTAL',x+4*k,y+5.2*k);
+    doc.setFontSize(fs(15)); doc.text(brlPDF(r.custo),W-M-4*k,y+11.6*k,{align:'right'});
+    y+=ch+4*k; }
+
+  // O que foi comprado / trocado
   const itens=String(r.trocado||'').split('\n').map(x=>x.trim()).filter(Boolean);
   doc.autoTable({startY:y, margin:mg, theme:'grid', rowPageBreak:'avoid',
     head:[[compra?'O QUE FOI COMPRADO / SERVIÇOS':'O QUE FOI TROCADO / SERVIÇOS']],
     body: itens.length ? itens.map(t=>[pdfTxt(t)]) : [[{content:'Nada descrito', styles:{textColor:P.GR}}]],
     styles:{...base, cellPadding:1.4*k}, headStyles:cab});
-  doc.autoTable({startY:doc.lastAutoTable.finalY, margin:mg, theme:'grid', body:[['CUSTO TOTAL', brlPDF(r.custo)]],
-    styles:{...base, ...P.PE, fontSize:fs(9), cellPadding:1.4*k, halign:'right'}, columnStyles:{1:{cellWidth:40}}});
   y=doc.lastAutoTable.finalY+3*k;
 
   const ob=String(r.observacoes||'').trim();
@@ -1491,6 +1507,20 @@ function desenharRegistro(doc, m, r, img, P, k){
       const q=Math.min(cw/f.i.w, ch/f.i.h), w=f.i.w*q, h=f.i.h*q; doc.addImage(f.i.data,'JPEG',x+(cw-w)/2,y+(ch-h)/2,w,h);
       doc.setFont('helvetica','normal'); doc.setFontSize(fs(7)); doc.setTextColor(...P.GR); doc.text(pdfTxt(f.c),x+cw/2,y+ch+3,{align:'center'}); });
   }
+
+  // Assinatura do administrador (carimbo digital, ou linha em branco para assinar à mão)
+  { if(fts.length) y+=(fts.length<=3?40:31)*k+6.5;
+    const bx=19*k, sw=(CW-10)/3, alt=4.5+bx+1+10.5*k;
+    if(y+alt>fimPag+1){ doc.addPage(); y=mg.top; }
+    doc.setFont('helvetica','bold'); doc.setFontSize(fs(8)); doc.setTextColor(...P.NAVY); doc.text('ASSINATURA',M,y+3); y+=4.5;
+    const x=W-M-sw, yl=y+bx+1, s2=img.sAdm;
+    if(s2){ const q=Math.min(sw/s2.w, bx/s2.h), w=s2.w*q, h=s2.h*q; doc.addImage(s2.data,s2.fmt,x+(sw-w)/2,y+(bx-h),w,h); }
+    doc.setDrawColor(...P.TXT); doc.setLineWidth(0.3); doc.line(x,yl,x+sw,yl);
+    const linha=(t,tam,dy)=>{ t=pdfTxt(t); let f=fs(tam); doc.setFontSize(f); while(doc.getTextWidth(t)>sw && f>5){ f-=0.25; doc.setFontSize(f); } doc.text(t,x+sw/2,yl+dy*k,{align:'center'}); };
+    doc.setFont('helvetica','bold'); doc.setTextColor(...P.TXT); if(pagAssinado(r)) linha(r.assinaturaPagNome||'Administrador',8.5,3.6);
+    doc.setFont('helvetica','normal'); doc.setTextColor(...P.GR); linha('Administrador',7.5,pagAssinado(r)?6.9:3.6);
+    if(pagAssinado(r)) linha(`assinado digitalmente (${ASS_PAG_CURTO[r.assinaturaPagTipo]}), código ${r.assinaturaPagCodigo||''}`,7,9.9);
+    y=yl+10.5*k; }
 
   // Rodapé
   const n=doc.getNumberOfPages(), ger=new Date().toLocaleString('pt-BR');
@@ -1640,26 +1670,30 @@ async function carimboPagador(r){
   c.fillStyle='#f2b705'; c.fillRect(36, 262, 240, 8);
   return await new Promise(res=>cv.toBlob(res,'image/png'));
 }
-async function formAssinarRecibo(m, rv){
+async function formAssinarAdm(m, rv){
   const r = await getOne('revisoes', rv.id) || rv;
   if(!souAdmin() || pagAssinado(r) || !(window.Cloud&&Cloud.isEnabled&&Cloud.isEnabled())) return;
   const nome=(Cloud.nomeUsuario&&Cloud.nomeUsuario())||'Administrador';
-  const body=abrir(`Assinar recibo ${pad4(r.numero)}`, `
-    <div class="block"><small>${esc(m.nome)}</small><b>Recibo ${pad4(r.numero)}</b> · ${brl(r.valor)}<br>${esc(r.recebedor||'—')} · ${esc(r.referente||'')}</div>
-    <p class="note">Sua assinatura digital sai no campo do pagador como <b>${esc(nome)}</b> — "Assinado digitalmente", com data, hora e código. A assinatura de quem recebeu não muda.</p>
+  const rec=r.tipo==='recibo', compra=r.natureza==='compra';
+  const oque = rec ? `Recibo ${pad4(r.numero)}` : `${compra?'Compra':'Revisão'} de ${dataBR(r.data)}`;
+  const voltar=(x)=> rec ? detalheRecibo(m,x) : detalhe(m,x);
+  const body=abrir(`Assinar ${rec?'recibo '+pad4(r.numero):(compra?'compra':'revisão')+' de '+dataBR(r.data)}`, `
+    <div class="block"><small>${esc(m.nome)}</small><b>${esc(oque)}</b>${rec?' · '+brl(r.valor):''}<br>${esc(rec ? (r.recebedor||'—')+' · '+(r.referente||'') : String(r.trocado||'').split('\n')[0])}</div>
+    <p class="note">Sua assinatura digital sai ${rec?'no campo do pagador':'no fim do documento'} como <b>${esc(nome)}</b> — "Assinado digitalmente", com data, hora e código.${rec?' A assinatura de quem recebeu não muda.':''}</p>
     <input class="in" id="arPin" type="password" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="Seu PIN">
     <div class="stack mt8"><button class="btn pri" id="arOk">🔐 Assinar com PIN</button><button class="btn ghost" id="arVoltar">Voltar</button></div>`);
-  $('#arVoltar',body).onclick=()=>detalheRecibo(m,r);
+  $('#arVoltar',body).onclick=()=>voltar(r);
   $('#arOk',body).onclick=async e=>{
     const pin=$('#arPin',body).value.trim(); if(!/^\d{4,6}$/.test(pin)){ toast('Digite o PIN (4 a 6 dígitos)'); return; }
-    const b=e.target; b.disabled=true; b.textContent='Conferindo PIN…';
-    try{ await Cloud.unlockValores(pin); }catch(err){ b.disabled=false; b.textContent='🔐 Assinar com PIN'; toast(err.message||String(err)); return; }
+    const bt=e.target; bt.disabled=true; bt.textContent='Conferindo PIN…';
+    try{ await Cloud.unlockValores(pin); }catch(err){ bt.disabled=false; bt.textContent='🔐 Assinar com PIN'; toast(err.message||String(err)); return; }
     const quando=agoraLocal(), email=(Cloud.getUser&&Cloud.getUser()?.email)||'';
     const obj={...r, assinaturaPagTipo:'pin', assinaturaPagNome:nome, assinaturaPagEm:quando, assinaturaPagCodigo:await codigoAssinatura(`${r.id}|pag|${email}|${quando}|pin`)};
     try{ await saveRecord('revisoes',obj); }catch(err){ alert('Erro ao salvar: '+err); return; }
-    toast(`Recibo ${pad4(r.numero)} assinado ✔`); await refresh(); detalheRecibo(m,obj);
+    toast(`${oque} assinad${rec?'o':'a'} ✔`); await refresh(); voltar(obj);
   };
 }
+const formAssinarRecibo = formAssinarAdm;
 async function detalheRecibo(m,r){
   const comp=(r.fotosMaquina||[]);
   const assPag=pagAssinado(r) ? await carimboPagador(r) : r.assinaturaMec;
