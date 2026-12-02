@@ -54,6 +54,10 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 - **Assistente:** lança e corrige equipamentos, documentos, revisões, OS, recibos, compras e saídas. Não vê custos, não finaliza OS, não altera OS finalizada e não exclui nada.
 - Regras no banco em `supabase/papel-assistente.sql` (já aplicado). Em **Gerenciar acessos** dá para liberar como Membro ou Assistente.
 
+## v3.11.1 — Assinatura do pagador não sai ao colher a do recebedor
+
+- No recibo já assinado digitalmente pelo pagador, colher a assinatura de quem recebeu ou anexar comprovante não tira mais a assinatura digital. Ela só sai, com aviso, quando algum dado do recibo muda (valor, data, recebedor, pagador, referente, forma, OS, cidade ou observações).
+
 ## v3.11.0 — Recibo com a foto do equipamento e pagador padrão
 
 - **Recibo no padrão da OS**: o PDF do recibo passou a trazer, no topo, a foto e os dados do equipamento (nome, modelo/tipo, placa e chassi ou nº de série, ano), junto com a forma de pagamento e a OS relacionada. Continua em uma página: o comprovante encolhe para caber.

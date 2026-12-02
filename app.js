@@ -1,6 +1,6 @@
 'use strict';
 /* BM Sistemas — Controle de Frota — PWA offline. Dados ficam no aparelho (IndexedDB). */
-const APP_VERSION = '3.11.0';
+const APP_VERSION = '3.11.1';
 const MAX_PX = 1280, JPEG_Q = 0.8;
 
 /* Categorias: definem campos (série x chassi/placa), itens de vencimento e checklist da OS */
@@ -1577,7 +1577,7 @@ async function formRecibo(m, r, pre){
       <label class="f" style="margin-bottom:6px"><span>Assinatura de quem recebe</span></label>
       <div class="sigwrap" id="sigRec"></div>
       <label class="f" style="margin-bottom:6px"><span>Assinatura de quem paga <em>(opcional)</em></span></label>
-      ${pagAssinado(r)?`<p class="note">Pagador já assinou digitalmente (${esc(ASS_PAG_MODO[r.assinaturaPagTipo])}). Se você alterar o recibo, essa assinatura sai.</p>`:''}
+      ${pagAssinado(r)?`<p class="note">Pagador já assinou digitalmente (${esc(ASS_PAG_MODO[r.assinaturaPagTipo])}). Ela continua valendo se você só colher a assinatura de quem recebeu ou anexar comprovante; se mudar os dados do recibo, ela sai.</p>`:''}
       <div class="sigwrap" id="sigPag"></div>
       <br><button class="btn pri" type="submit">💾 Salvar recibo</button>
     </form>`);
@@ -1595,14 +1595,17 @@ async function formRecibo(m, r, pre){
     if(!f.recebedor.value.trim()){ toast('Informe quem recebeu'); f.recebedor.focus(); return; }
     if(!f.referente.value.trim()){ toast('Informe a que se refere o pagamento'); f.referente.focus(); return; }
     if(sRec.vazio() && !confirm('O recibo está sem a assinatura de quem recebeu. Salvar mesmo assim?')) return;
-    if(ed && pagAssinado(r) && !confirm('Este recibo tem a assinatura digital do pagador. Ao salvar a alteração ela sai, e é preciso assinar de novo. Continuar?')) return;
     const numero = ed ? r.numero : await proximoNumeroRecibo();
     const obj={...r, id:r.id||uid(), tipo:'recibo', numero, maquinaId:m.id, data:f.data.value||hoje(), valor,
       recebedor:f.recebedor.value.trim(), recebedorDoc:f.recebedorDoc.value.trim(), pagador:f.pagador.value.trim(),
       referente:f.referente.value.trim(), forma:f.forma.value, osRef:parseInt(f.osRef.value,10)||null, cidade:f.cidade.value.trim(),
       observacoes:f.obs.value.trim(), fotosMaquina:pComp.get(), assinaturaResp:await sRec.get(), assinaturaMec:await sPag.get(),
       criadoEm:r.criadoEm||Date.now(), atualizadoEm:Date.now()};
-    for(const k of ASS_PAG_CAMPOS) delete obj[k];
+    // a assinatura digital do pagador vale para o conteúdo do recibo: sai se algum dado mudar (assinar ou anexar comprovante não muda o conteúdo)
+    if(ed && pagAssinado(r) && ['data','valor','recebedor','recebedorDoc','pagador','referente','forma','osRef','cidade','observacoes'].some(k=>String(obj[k]??'')!==String(r[k]??''))){
+      if(!confirm('Este recibo tem a assinatura digital do pagador. Ao salvar a alteração nos dados ela sai, e é preciso assinar de novo. Continuar?')) return;
+      for(const k of ASS_PAG_CAMPOS) delete obj[k];
+    }
     try{ await saveRecord('revisoes',obj); }catch(err){ alert('Erro ao salvar: '+err); return; }
     toast(ed?`Recibo ${pad4(numero)} atualizado ✔`:`Recibo ${pad4(numero)} salvo ✔`);
     await refresh(); detalheRecibo(m,obj);
