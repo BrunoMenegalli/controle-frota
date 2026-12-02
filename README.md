@@ -54,6 +54,12 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 - **Assistente:** lança e corrige equipamentos, documentos, revisões, OS, recibos, compras e saídas. Não vê custos, não finaliza OS, não altera OS finalizada e não exclui nada.
 - Regras no banco em `supabase/papel-assistente.sql` (já aplicado). Em **Gerenciar acessos** dá para liberar como Membro ou Assistente.
 
+## v3.8.5 — Gerar / atualizar CRLV
+
+- No item **Licenciamento / CRLV** de cada veículo apareceu o botão **🔄 Gerar / atualizar CRLV**. Ele abre uma janela com a **placa** e o **Renavam** prontos para copiar e os links oficiais do **Portal de Serviços da Senatran** (gov.br): *Meus Veículos* e *Baixar CRLV*. Vale para veículo de qualquer estado; o login é o gov.br do proprietário.
+- Na mesma janela dá para **atualizar o item**: escolher o PDF (ou foto) do CRLV novo, informar o vencimento do próximo licenciamento e a observação. O arquivo vira o anexo do item e, com a data preenchida, o status volta a ser automático.
+- O botão aparece para o administrador e para o assistente.
+
 ## v3.8.4 — PDF direto na OS, na revisão e no recibo
 
 - Os formulários de **Ordem de Serviço** e de **revisão rápida** ganharam o campo **Documentos (PDF ou foto)**, com o tipo do documento (nota, comprovante, recibo, orçamento, garantia). O arquivo é gravado junto do lançamento ao salvar.

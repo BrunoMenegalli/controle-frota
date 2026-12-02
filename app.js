@@ -1,6 +1,6 @@
 'use strict';
 /* BM Sistemas — Controle de Frota — PWA offline. Dados ficam no aparelho (IndexedDB). */
-const APP_VERSION = '3.8.4';
+const APP_VERSION = '3.8.5';
 const MAX_PX = 1280, JPEG_Q = 0.8;
 
 /* Categorias: definem campos (série x chassi/placa), itens de vencimento e checklist da OS */
@@ -497,6 +497,47 @@ async function abrirArquivo(ref, nomeArq, tipoArq, titulo, base, onRemover){
   };
   if(onRemover) $('#bAnxRm',body).onclick=async()=>{ if(!confirm('Remover este arquivo do equipamento?')) return; await onRemover(); };
 }
+/* CRLV-e: links oficiais do Portal de Serviços da Senatran (gov.br), válidos para veículo de qualquer estado.
+   O botão aparece no item de licenciamento do veículo: abre o portal, deixa placa e Renavam à mão e grava o documento novo no item. */
+const CRLV_LINKS={meus:'https://portalservicos.senatran.serpro.gov.br/#/veiculos/meus-veiculos', baixar:'https://portalservicos.senatran.serpro.gov.br/#/veiculos/baixar-crlv'};
+const ehCrlv=(d)=>/crlv|licenciamento/i.test((d&&d.nome)||'');
+async function copiarTexto(txt, ok){
+  let foi=false;
+  try{ await navigator.clipboard.writeText(txt); foi=true; }
+  catch(e){ const t=document.createElement('textarea'); t.value=txt; t.setAttribute('readonly',''); t.style.position='fixed'; t.style.opacity='0'; document.body.appendChild(t); t.select(); try{ foi=document.execCommand('copy'); }catch(_){ } t.remove(); }
+  toast(foi?ok:'Não deu para copiar');
+}
+function formCrlv(m, d){
+  const copia={placa:String(m.placa||'').trim(), renavam:String(m.renavam||'').trim()};
+  const linha=(rot,k)=>copia[k]?`<div><dt>${rot}</dt><dd>${esc(copia[k])} <button type="button" class="lnk" data-cp="${k}">copiar</button></dd></div>`:'';
+  const body=abrir('Gerar / atualizar CRLV — '+m.nome, `
+    <h3 class="sec">1. Gerar o CRLV-e no portal da Senatran</h3>
+    <dl class="kv">${linha('Placa','placa')}${linha('Renavam','renavam')}<div><dt>Proprietário</dt><dd>${esc(donoDe(m)||'—')}</dd></div></dl>
+    <div class="stack">
+      <a class="btn pri" href="${CRLV_LINKS.meus}" target="_blank" rel="noopener">🌐 Abrir Meus Veículos (Senatran)</a>
+      <a class="btn ghost" href="${CRLV_LINKS.baixar}" target="_blank" rel="noopener">⬇️ Baixar CRLV (Senatran)</a>
+    </div>
+    <p class="note">Entre com o <b>gov.br do proprietário</b>. No portal: <b>Veículos → Consultar Meus Veículos → o veículo → CRLV Digital (.pdf)</b>. O documento do ano só sai com licenciamento, IPVA e multas quitados. Veículo de empresa pede o certificado digital da empresa.</p>
+    <h3 class="sec">2. Atualizar no sistema</h3>
+    <form id="fCrlv">
+      ${d.anexo?`<p class="note">Anexo atual: 📎 ${esc(d.anexoNome||'anexo')} <button type="button" class="lnk" id="crlvVer">abrir</button></p>`:''}
+      <label class="f"><span>CRLV novo <em>(PDF ou foto, até 10 MB)</em></span><input class="in" type="file" name="arq" accept="application/pdf,image/*" required></label>
+      <label class="f"><span>Vence em <em>(próximo licenciamento)</em></span><input class="in" type="date" name="vence" value="${esc(d.vence||'')}"></label>
+      <label class="f"><span>Observação <em>(exercício, nº, situação)</em></span><input class="in" name="obs" value="${esc(d.obs||'')}"></label>
+      <button class="btn pri" type="submit">💾 Salvar CRLV novo</button>
+      <p class="note">O arquivo novo passa a ser o anexo deste item. Com a data preenchida, o status volta a ser automático.</p>
+    </form>`);
+  body.querySelectorAll('[data-cp]').forEach(b=>b.onclick=()=>copiarTexto(copia[b.dataset.cp], b.dataset.cp==='placa'?'Placa copiada ✔':'Renavam copiado ✔'));
+  const ver=$('#crlvVer',body); if(ver) ver.onclick=()=>abrirAnexo(m,d);
+  $('#fCrlv',body).onsubmit=async e=>{
+    e.preventDefault(); const f=e.target; const fl=f.arq.files&&f.arq.files[0]; if(!fl) return;
+    if(fl.size>10*1024*1024){ toast('Arquivo maior que 10 MB'); return; }
+    const atual=await getOne('maquinas',m.id)||m; const vence=f.vence.value;
+    if(!(atual.docs||[]).some(x=>x.id===d.id)){ toast('Item não encontrado. Feche e abra o equipamento de novo.'); return; }
+    const docs=(atual.docs||[]).map(x=>x.id===d.id ? {...x, anexo:fl, anexoNome:fl.name, anexoTipo:fl.type||'application/pdf', obs:f.obs.value.trim(), ...(vence?{vence, override:''}:{})} : x);
+    await saveRecord('maquinas',{...atual, docs}); fechar(); toast('CRLV atualizado ✔'); await loadMaquinas(); await calcAlertas(); selecionar(m.id);
+  };
+}
 const CAT_ARQ=['Comprovante de pagamento','Nota fiscal / cupom','Recibo','Orçamento / laudo','Garantia / certificado','Documento do veículo','Outro'];
 const CAT_FIN=['Comprovante de pagamento','Nota fiscal / cupom','Recibo','Orçamento / laudo'];
 function arquivosDe(m, regs){
@@ -639,7 +680,7 @@ async function renderMaquina(m){
       </dl>
       </div></div><div class="eq-b"><div class="wrap">
       <h3 class="sec">${isFab(m)?'Manutenções programadas':'Documentos e vencimentos'}</h3>
-      <div class="docs">${docs.length?docs.map(({d,s})=>`<div class="doc ${s.st}"><div><b>${esc(d.nome)}</b><small>${esc(s.det)}</small>${obsDoc(d,s)}${d.anexo?`<button type="button" class="chip mt8" data-anexo="${esc(d.id)}">📎 ${esc(d.anexoNome||'Ver anexo')}</button>`:''}</div>${pill(s)}</div>`).join(''):`<div class="empty">Nenhum item. Toque em ✎ para adicionar.</div>`}</div>
+      <div class="docs">${docs.length?docs.map(({d,s})=>`<div class="doc ${s.st}"><div><b>${esc(d.nome)}</b><small>${esc(s.det)}</small>${obsDoc(d,s)}${d.anexo?`<button type="button" class="chip mt8" data-anexo="${esc(d.id)}">📎 ${esc(d.anexoNome||'Ver anexo')}</button> `:''}${veic&&podeLancar()&&ehCrlv(d)?`<button type="button" class="chip mt8" data-crlv="${esc(d.id)}">🔄 Gerar / atualizar CRLV</button>`:''}</div>${pill(s)}</div>`).join(''):`<div class="empty">Nenhum item. Toque em ✎ para adicionar.</div>`}</div>
       ${verArq?`<h3 class="sec">📁 Arquivos${souAdmin()?' e comprovantes <button class="lnk" id="bArqAdd">＋ adicionar</button>':''}</h3>
       <div class="list" id="arqs">${arqs.length?arqs.map((a,i)=>`<button class="item" data-arq="${i}"><div class="th th-os">${/pdf/.test(a.tipo||'')?'📄':'🖼️'}</div>
         <div class="meta"><b>${esc(a.titulo)}</b><span>${esc(a.cat)}${a.data?' · '+dataBR(a.data):''}${a.revisaoId&&a.src==='arq'?' · vinculado':''}</span></div></button>`).join(''):`<div class="empty">${souAdmin()?'Nenhum arquivo. Toque em <b>＋ adicionar</b> para guardar comprovantes, notas e recibos.':'Nenhum arquivo.'}</div>`}</div>`:''}
@@ -648,6 +689,7 @@ async function renderMaquina(m){
       ${m.credito?`<p class="credit-line">Foto: ${esc(m.credito.autor)} — ${esc(m.credito.licenca)}${m.credito.obs?' · '+esc(m.credito.obs):''}</p>`:''}
     </div></div></div>`;
   main.querySelectorAll('[data-anexo]').forEach(b=>b.onclick=()=>{ const d=(m.docs||[]).find(x=>x.id===b.dataset.anexo); if(d) abrirAnexo(m,d); });
+  main.querySelectorAll('[data-crlv]').forEach(b=>b.onclick=()=>{ const d=(m.docs||[]).find(x=>x.id===b.dataset.crlv); if(d) formCrlv(m,d); });
   if(verArq){
     if(souAdmin()) $('#bArqAdd').onclick=()=>formArquivo(m, regs);
     main.querySelectorAll('[data-arq]').forEach(b=>b.onclick=()=>{ const a=arqs[+b.dataset.arq]; if(!a) return;
