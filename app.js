@@ -1,6 +1,6 @@
 'use strict';
 /* BM Sistemas — Controle de Frota — PWA offline. Dados ficam no aparelho (IndexedDB). */
-const APP_VERSION = '3.10.0';
+const APP_VERSION = '3.11.0';
 const MAX_PX = 1280, JPEG_Q = 0.8;
 
 /* Categorias: definem campos (série x chassi/placa), itens de vencimento e checklist da OS */
@@ -1546,6 +1546,8 @@ function extenso(v){
 }
 async function ultimoRecibo(){ const all=(await getAll('revisoes')).filter(x=>x.tipo==='recibo'); return all.sort((a,b)=>(b.criadoEm||0)-(a.criadoEm||0))[0]||{}; }
 async function proximoNumeroRecibo(){ const all=await getAll('revisoes'); return all.filter(x=>x.tipo==='recibo').reduce((mx,x)=>Math.max(mx,Number(x.numero)||0),0)+1; }
+/* Pagador padrão de um recibo novo: o nome do administrador logado. O campo continua editável. */
+const pagadorPadrao = ()=> (window.Cloud && Cloud.isEnabled && Cloud.isEnabled() && Cloud.isAdmin && Cloud.isAdmin() && Cloud.nomeUsuario && Cloud.nomeUsuario()) || '';
 async function formRecibo(m, r, pre){
   if(!podeLancar()) return;
   const ed=!!r; r=r||{...(pre||{})};
@@ -1561,7 +1563,7 @@ async function formRecibo(m, r, pre){
       <p class="note" id="rExt"></p>
       <label class="f"><span>Recebedor (quem recebe o dinheiro) <em class="req">*</em></span><input class="in" name="recebedor" list="dlMecR" placeholder="Nome de quem recebeu" value="${esc(r.recebedor||'')}"><datalist id="dlMecR"></datalist></label>
       <label class="f"><span>CPF do recebedor</span><input class="in" name="recebedorDoc" inputmode="numeric" placeholder="opcional" value="${esc(r.recebedorDoc||'')}"></label>
-      <label class="f"><span>Pagador (quem paga)</span><input class="in" name="pagador" placeholder="Nome de quem paga" value="${esc(r.pagador||ult.pagador||donoDe(m))}"></label>
+      <label class="f"><span>Pagador (quem paga)</span><input class="in" name="pagador" placeholder="Nome de quem paga" value="${esc(r.pagador||pagadorPadrao()||ult.pagador||donoDe(m))}"></label>
       <label class="f"><span>Referente a <em class="req">*</em></span><textarea class="in" name="referente" rows="2" placeholder="Ex.: mão de obra na troca da embreagem">${esc(r.referente||'')}</textarea></label>
       <div class="grid2">
         <label class="f"><span>Forma de pagamento</span><select class="in" name="forma">${FORMAS_PAG.map(x=>`<option ${ (r.forma||'Pix')===x?'selected':''}>${x}</option>`).join('')}</select></label>
@@ -1698,8 +1700,22 @@ async function montarPDFRecibo(m, r, opts){
   const doc = new jsPDF({unit:'mm', format:'a4', compress:true});
   const W=210, H=297, M=14, CW=W-2*M;
   const P=pdfPaleta((opts&&opts.estilo)||pdfEstilo()), NAVY=P.NAVY, AMB=P.AMB, GR=P.GR;
-  const [logo, sRec, sPag] = await Promise.all([imgData('icons/icon-192.png',192,'image/png'), imgData(r.assinaturaResp,900,'image/png'), imgData(pagAssinado(r) ? await carimboPagador(r) : r.assinaturaMec,900,'image/png')]);
-  let y=pdfCabecalho(doc, P, 1, {M, logo, sub:'Controle de Frota - Recibo de Pagamento', titulo:'RECIBO', numero:r.numero, t:{hb:27, logo:18, f1:17, f2:9, f3:12, f4:20}})+5;
+  const [logo, foto, sRec, sPag] = await Promise.all([imgData('icons/icon-192.png',192,'image/png'), imgData(m.foto,900), imgData(r.assinaturaResp,900,'image/png'), imgData(pagAssinado(r) ? await carimboPagador(r) : r.assinaturaMec,900,'image/png')]);
+  let y=pdfCabecalho(doc, P, 1, {M, logo, sub:'Controle de Frota - Recibo de Pagamento', titulo:'RECIBO', numero:r.numero, t:{hb:27, logo:18, f1:17, f2:9, f3:12, f4:20}})+3;
+  // equipamento: foto à esquerda e dados à direita, no mesmo padrão da OS
+  { const veic=isVeic(m), T=(v)=>pdfTxt(v||'-'), bw=46, tx=foto ? M+bw+3 : M;
+    const eq=[ veic ? ['Equipamento',T(m.nome),'Placa',T(m.placa)] : ['Equipamento',{content:T(m.nome),colSpan:3}],
+      ['Modelo / tipo',{content:T(m.tipo||CATS[m.categoria]?.nome),colSpan:3}],
+      [veic?'Chassi':'Nº de série',T(veic?m.chassi:m.serie),'Ano',T(m.ano)],
+      ['Pagamento',T(r.forma),'OS',r.osRef?pad4(r.osRef):'-']];
+    doc.autoTable({startY:y, margin:{left:tx,right:M}, theme:'grid', body:eq,
+      styles:{fontSize:9, cellPadding:1.6, lineColor:P.LIN, lineWidth:0.2, textColor:P.TXT, valign:'middle'},
+      columnStyles:{0:{fontStyle:'bold', fillColor:P.ROT, cellWidth:28}, 2:{fontStyle:'bold', fillColor:P.ROT, cellWidth:16}, 3:{cellWidth:36}}});
+    const fim=doc.lastAutoTable.finalY, bh=fim-y;
+    if(foto){ doc.setDrawColor(...P.LIN); doc.setLineWidth(0.2);
+      if(P.br) doc.rect(M,y,bw,bh,'S'); else { doc.setFillColor(243,244,246); doc.rect(M,y,bw,bh,'FD'); }
+      const q=Math.min((bw-1)/foto.w,(bh-1)/foto.h), w=foto.w*q, h=foto.h*q; doc.addImage(foto.data,'JPEG',M+(bw-w)/2,y+(bh-h)/2,w,h); }
+    y=fim+6; }
   // caixa do valor
   if(P.br){ doc.setDrawColor(0,0,0); doc.setLineWidth(0.4); doc.roundedRect(W-M-70,y,70,16,2,2,'S'); }
   else { doc.setFillColor(254,243,199); doc.setDrawColor(...AMB); doc.roundedRect(W-M-70,y,70,16,2,2,'FD'); }
@@ -1712,14 +1728,11 @@ async function montarPDFRecibo(m, r, opts){
   doc.setFont('helvetica','normal'); doc.setFontSize(12); doc.setTextColor(...P.TXT);
   const linhas=doc.splitTextToSize(pdfTxt(txt), CW); doc.text(linhas, M, y, {lineHeightFactor:1.6}); y+=linhas.length*12*0.3528*1.6+6;
   doc.text(pdfTxt('Para clareza, firmo o presente recibo, dando plena e geral quitação do valor acima.'), M, y); y+=12;
-  // detalhes
-  const det=[['Forma de pagamento',r.forma||'-'],['Equipamento',m.nome+(m.placa?' - '+m.placa:'')]];
-  if(r.osRef) det.push(['Ordem de serviço','OS '+pad4(r.osRef)]);
-  if(r.observacoes) det.push(['Observações',r.observacoes]);
-  doc.autoTable({startY:y, margin:{left:M,right:M}, theme:'grid', body:det.map(([a,b])=>[pdfTxt(a),pdfTxt(b)]),
+  // observações (forma de pagamento, equipamento e OS já estão no quadro de cima)
+  if(r.observacoes){ doc.autoTable({startY:y, margin:{left:M,right:M}, theme:'grid', body:[['Observações',pdfTxt(r.observacoes)]],
     styles:{fontSize:10, cellPadding:2, lineColor:P.LIN, lineWidth:0.2, textColor:P.TXT},
     columnStyles:{0:{fontStyle:'bold', fillColor:P.ROT, cellWidth:45}}});
-  y=doc.lastAutoTable.finalY+12;
+    y=doc.lastAutoTable.finalY+12; } else y+=4;
   const [a,mm,d]=(r.data||hoje()).split('-'); const MESES=['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
   doc.setFontSize(11); doc.text(pdfTxt(`${r.cidade?r.cidade+', ':''}${Number(d)} de ${MESES[Number(mm)-1]} de ${a}.`), W-M, y, {align:'right'}); y+=16;
   // assinaturas
@@ -1738,8 +1751,9 @@ async function montarPDFRecibo(m, r, opts){
   // comprovantes
   const comps=(await Promise.all((r.fotosMaquina||[]).slice(0,3).map(b=>imgData(b,1000)))).filter(Boolean);
   if(comps.length){
-    const ch=70, cw=(CW-8)/3;
-    if(y+ch+10>H-14){ doc.addPage(); y=20; }
+    // comprovante encolhe para caber na mesma página; só vai para outra se sobrar menos de 38 mm
+    let ch=70; const cw=(CW-8)/3, livre=H-14-y-6;
+    if(livre<ch){ if(livre>=38) ch=livre; else { doc.addPage(); y=20; } }
     doc.setFont('helvetica','bold'); doc.setFontSize(9); doc.setTextColor(...NAVY); doc.text('COMPROVANTE',M,y); y+=4;
     comps.forEach((c,k)=>{ const x=M+k*(cw+4);
       if(P.br){ doc.setDrawColor(...P.LIN); doc.setLineWidth(0.2); doc.rect(x,y,cw,ch,'S'); } else { doc.setFillColor(243,244,246); doc.rect(x,y,cw,ch,'F'); }

@@ -54,6 +54,11 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 - **Assistente:** lança e corrige equipamentos, documentos, revisões, OS, recibos, compras e saídas. Não vê custos, não finaliza OS, não altera OS finalizada e não exclui nada.
 - Regras no banco em `supabase/papel-assistente.sql` (já aplicado). Em **Gerenciar acessos** dá para liberar como Membro ou Assistente.
 
+## v3.11.0 — Recibo com a foto do equipamento e pagador padrão
+
+- **Recibo no padrão da OS**: o PDF do recibo passou a trazer, no topo, a foto e os dados do equipamento (nome, modelo/tipo, placa e chassi ou nº de série, ano), junto com a forma de pagamento e a OS relacionada. Continua em uma página: o comprovante encolhe para caber.
+- **Pagador padrão**: em recibo novo lançado pelo administrador, o campo "Pagador" já vem com o nome dele (antes vinha do último recibo ou do proprietário do equipamento). O campo continua editável.
+
 ## v3.10.0 — Assinatura digital do pagador no recibo
 
 - No recibo apareceu o botão **🔐 Assinar com PIN (pagador)**, só para o administrador. O campo do pagador passa a mostrar o carimbo **"Assinado digitalmente"**, com nome, data, hora e código, na tela e no PDF. A assinatura de quem recebeu não muda.
