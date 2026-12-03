@@ -102,9 +102,52 @@ window.Cloud = (() => {
     return ref;
   }
 
+  // Arquivo guardado no aparelho que não dá mais para ler (o iPhone às vezes perde o conteúdo e fica com 0 bytes).
+  // Antes, um arquivo assim travava toda a sincronização; agora ele sai do registro e o app avisa para anexar de novo.
+  async function blobOk(b) {
+    try { if (!b || !b.size) return false; await b.slice(0, 1).arrayBuffer(); return true; } catch (_) { return false; }
+  }
+  let perdidos = [];
+  async function limparArquivosPerdidos(store, out) {
+    const ruim = async (v) => v && typeof v !== 'string' && !(await blobOk(v));
+    const nomeEq = out.nome || out.id;
+    let mudou = false;
+    if (store === 'maquinas') {
+      if (await ruim(out.foto)) { out.foto = null; perdidos.push(`foto de ${nomeEq}`); mudou = true; }
+      if (Array.isArray(out.docs)) {
+        const arr = [];
+        for (const d of out.docs) {
+          if (d && (await ruim(d.anexo))) { const y = { ...d }; delete y.anexo; delete y.anexoNome; delete y.anexoTipo; arr.push(y); perdidos.push(`${d.nome || 'documento'} de ${nomeEq}`); mudou = true; }
+          else arr.push(d);
+        }
+        out.docs = arr;
+      }
+      if (Array.isArray(out.arquivos)) {
+        const arr = [];
+        for (const a of out.arquivos) {
+          if (a && (await ruim(a.ref))) { perdidos.push(`${a.desc || a.nome || 'arquivo'} de ${nomeEq}`); mudou = true; }
+          else arr.push(a);
+        }
+        out.arquivos = arr;
+      }
+    } else if (store === 'revisoes') {
+      if (await ruim(out.fotoMedidor)) { out.fotoMedidor = null; perdidos.push('foto do medidor'); mudou = true; }
+      for (const k of ['fotosMaquina', 'notasFiscais']) {
+        if (!Array.isArray(out[k])) continue;
+        const arr = [];
+        for (const v of out[k]) { if (await ruim(v)) { perdidos.push(k === 'notasFiscais' ? 'nota fiscal' : 'foto'); mudou = true; } else arr.push(v); }
+        out[k] = arr;
+      }
+      for (const k of ['assinaturaMec', 'assinaturaResp', 'assinaturaAdm']) {
+        if (await ruim(out[k])) { out[k] = null; perdidos.push('assinatura'); mudou = true; }
+      }
+    }
+    return mudou;
+  }
+
   async function uploadRecordMedia(store, rec) {
     const out = { ...rec };
-    let changed = false;
+    let changed = await limparArquivosPerdidos(store, out);
     const stamp = Date.now().toString(36);
     if (store === 'maquinas') {
       if (out.foto && typeof out.foto !== 'string') {
@@ -295,7 +338,8 @@ window.Cloud = (() => {
           else await api.del(op.store, op.id);
           rejeitadas++;
         };
-        let rejeitadas = 0;
+        let rejeitadas = 0, falhas = 0;
+        perdidos = [];
         for (const op of pend) {
          try {
           if (op.store === 'meta' && op.id === 'osSeq') {
@@ -338,10 +382,13 @@ window.Cloud = (() => {
           }
          } catch (e) {
           if (semPermissao(e)) { await desfazer(op); continue; }
-          throw e;
+          // Um registro com problema fica na fila para a próxima tentativa, mas não trava os outros nem o download.
+          console.warn('Cloud sync: falha ao enviar', op.key, e);
+          falhas++;
          }
         }
         if (rejeitadas && api.onPermissaoNegada) try { api.onPermissaoNegada(rejeitadas); } catch (_) {}
+        if (perdidos.length && api.onArquivosPerdidos) try { api.onArquivosPerdidos([...new Set(perdidos)]); } catch (_) {}
 
         // 2. Pull remote changes
         const lastSync = (await api.getOne('meta', 'lastSyncAt'))?.v || 0;
@@ -387,7 +434,8 @@ window.Cloud = (() => {
         await api.put('meta', { k: 'cloudMigrated', v: true });
         await api.put('meta', { k: 'lastSyncAt', v: maxTs || Date.now() });
         status.lastAt = Date.now();
-        setStatus('ok', 'Sincronizado');
+        if (falhas) setStatus('err', `Erro ao enviar ${falhas} alteraç${falhas > 1 ? 'ões' : 'ão'}`);
+        else setStatus('ok', 'Sincronizado');
         heartbeat();
         if (valoresLiberados()) { try { await loadFinance(); } catch (_) {} }
         if (changedAny) await api.onSyncApplied?.();

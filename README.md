@@ -54,6 +54,10 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 - **Assistente:** lança e corrige equipamentos, documentos, revisões, OS, recibos, compras e saídas. Não vê custos, não finaliza OS, não altera OS finalizada e não exclui nada.
 - Regras no banco em `supabase/papel-assistente.sql` (já aplicado). Em **Gerenciar acessos** dá para liberar como Membro ou Assistente.
 
+## v3.15.1 — Sincronização não trava mais por um arquivo
+- Arquivo guardado no aparelho que ficou vazio/ilegível sai do registro e o app avisa para anexar de novo (antes travava toda a sincronização).
+- Um registro que falha ao enviar fica na fila, mas não impede os outros nem o download das novidades.
+
 ## v3.15.0 — Cupom e comprovante juntos no PDF da compra
 - O PDF da compra/revisão traz, na mesma página, as imagens dos documentos anexados a ela (cupom, nota, comprovante), lado a lado e sem cortes; PDF anexado continua só em Documentos.
 - Quem não é administrador não vê os documentos financeiros no PDF.

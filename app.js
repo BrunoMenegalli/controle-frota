@@ -1,6 +1,6 @@
 'use strict';
 /* BM Sistemas — Controle de Frota — PWA offline. Dados ficam no aparelho (IndexedDB). */
-const APP_VERSION = '3.15.0';
+const APP_VERSION = '3.15.1';
 const MAX_PX = 1280, JPEG_Q = 0.8;
 
 /* Categorias: definem campos (série x chassi/placa), itens de vencimento e checklist da OS */
@@ -2766,6 +2766,7 @@ $('#btnValores').onclick=()=>{ if(!(window.Cloud&&Cloud.isAdmin&&Cloud.isAdmin()
     onSyncApplied:async()=>{ if(!Cloud.isEnabled()||Cloud.getUser()) await refresh(); },
     onPasswordRecovery:()=>{ renderCloudBtn(); renderValoresBtn(); $('#tabs').innerHTML=''; renderLoginScreen(); formNovaSenha(); },
     onValoresLocked:()=>{ renderValoresBtn(); refresh(); },
+    onArquivosPerdidos:(lista)=>{ alert(`Não foi possível ler ${lista.length>1?'estes arquivos guardados':'este arquivo guardado'} neste aparelho (ficou vazio):\n\n• ${lista.join('\n• ')}\n\nO lançamento foi salvo sem ${lista.length>1?'eles':'ele'}. Anexe de novo pelo app.`); refresh(); },
     onPermissaoNegada:(n)=>{ toast(`${n} alteraç${n>1?'ões':'ão'} não permitida${n>1?'s':''}: só o administrador altera registros já lançados.`,5000); refresh(); },
     onAuthChanged:async(sess)=>{ renderCloudBtn(); renderValoresBtn(); if(Cloud.isRecovery()){ $('#tabs').innerHTML=''; renderLoginScreen(); formNovaSenha(); return; } if(sess){ await Cloud.syncNow(); await refresh(); mostrarBanner(); if(Cloud.precisaTrocarSenha()) formNovaSenha(null,null,true); } else if(Cloud.isEnabled() && !ASSINAR){ renderLoginScreen(); } }
   }) : {enabled:false};
