@@ -8,7 +8,7 @@ window.Cloud = (() => {
 
   let sb = null, session = null, api = null;
   let status = { state: 'off', text: '', lastAt: 0 };
-  let syncLock = null, syncTimer = null, rtChannel = null;
+  let syncLock = null, syncTimer = null, rtChannel = null, syncDeNovo = false;
   const mediaUrls = new Map();
   const mediaPending = new Map();
 
@@ -90,64 +90,175 @@ window.Cloud = (() => {
     if (!mediaUrls.has(ref)) mediaUrls.set(ref, URL.createObjectURL(blob));
   }
 
+  /* Arquivos antes do envio.
+   * No iPhone, um arquivo escolhido em "Arquivos" e guardado direto no aparelho pode ficar cortado ou vazio: ele continua
+   * informando o tamanho certo, mas a leitura devolve menos bytes e o envio sai sem conteúdo ("No content provided").
+   * Por isso cada arquivo é lido inteiro para a memória e conferido, e o envio usa esses bytes (nunca o arquivo em si).
+   * O que não tem como ser enviado (ilegível, acima do limite, tipo não aceito) sai do registro e o app avisa para anexar
+   * de novo; antes, um arquivo assim deixava a sincronização com erro para sempre. */
+  const TIPOS_OK = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+  const LIMITE_ARQ = 10 * 1024 * 1024;
+  const LEITURA_MS = 15000;
+  const espera = (ms) => new Promise((r) => setTimeout(r, ms));
+  const lerAB = (b) => (b.arrayBuffer ? b.arrayBuffer() : new Promise((res, rej) => {
+    const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => rej(fr.error); fr.readAsArrayBuffer(b);
+  }));
+  // Lê com prazo: devolve { buf } ou { expirou: true }; erro de leitura vira { buf: null }.
+  const lerComPrazo = (b) => new Promise((res) => {
+    const t = setTimeout(() => res({ buf: null, expirou: true }), LEITURA_MS);
+    Promise.resolve().then(() => lerAB(b)).then(
+      (buf) => { clearTimeout(t); res({ buf }); },
+      () => { clearTimeout(t); res({ buf: null }); },
+    );
+  });
+  // Tipo pelo começo do conteúdo (não depende do nome nem do tipo que o aparelho informou).
+  function tipoPeloConteudo(buf) {
+    if (!buf || !buf.byteLength) return null;
+    const b = new Uint8Array(buf, 0, Math.min(buf.byteLength, 1024));
+    const tem = (i, txt) => { for (let k = 0; k < txt.length; k++) if (b[i + k] !== txt.charCodeAt(k)) return false; return true; };
+    if (b[0] === 0xFF && b[1] === 0xD8 && b[2] === 0xFF) return 'image/jpeg';
+    if (b[0] === 0x89 && tem(1, 'PNG')) return 'image/png';
+    if (tem(0, 'RIFF') && tem(8, 'WEBP')) return 'image/webp';
+    for (let i = 0; i + 5 <= b.length; i++) if (b[i] === 0x25 && tem(i, '%PDF-')) return 'application/pdf';
+    return null;
+  }
+  // Blob -> { buf, tipo } quando dá para enviar, ou { motivo } quando não dá.
+  const exames = new WeakMap();
+  async function examinar(b) {
+    if (exames.has(b)) return exames.get(b);
+    let r;
+    if (b.size > LIMITE_ARQ) r = { motivo: 'passa de 10 MB' };
+    else {
+      let buf = null;
+      for (let i = 0; i < 3 && b.size && !buf; i++) {
+        if (i) await espera(300);
+        const l = await lerComPrazo(b);
+        if (l.buf && l.buf.byteLength === b.size) buf = l.buf;
+        else if (l.expirou) break;
+      }
+      if (!buf) r = { motivo: 'ficou vazio ou ilegível neste aparelho' };
+      else {
+        const tipo = tipoPeloConteudo(buf) || (TIPOS_OK.includes(b.type) ? b.type : null);
+        r = tipo ? { buf, tipo } : { motivo: 'tipo de arquivo não aceito (use PDF, JPG ou PNG)' };
+      }
+    }
+    exames.set(b, r);
+    return r;
+  }
+
   async function uploadBlob(blob, path) {
     // Sempre arquivo novo (o caminho leva um carimbo de hora): membros só podem enviar, nunca sobrescrever.
-    const { error } = await sb.storage.from(cfg().bucket || 'frota-media').upload(path, blob, {
-      contentType: blob.type || 'image/jpeg',
+    const ex = await examinar(blob);
+    if (!ex.buf) throw new Error('Arquivo sem condição de envio: ' + ex.motivo);
+    // Vai um Blob montado com os bytes já lidos (em memória), nunca o arquivo guardado: assim o corpo não sai vazio.
+    const emMemoria = new Blob([ex.buf], { type: ex.tipo });
+    const { error } = await sb.storage.from(cfg().bucket || 'frota-media').upload(path, emMemoria, {
+      contentType: ex.tipo,
       upsert: false,
     });
     if (error) throw error;
     const ref = 'storage:' + path;
-    await cacheMediaBlob(ref, blob);
+    try { await cacheMediaBlob(ref, emMemoria); } catch (_) {}   // a cópia para ver sem internet é só conveniência
     return ref;
   }
 
-  // Arquivo guardado no aparelho que não dá mais para ler (o iPhone às vezes perde o conteúdo e fica com 0 bytes).
-  // Antes, um arquivo assim travava toda a sincronização; agora ele sai do registro e o app avisa para anexar de novo.
-  async function blobOk(b) {
-    try { if (!b || !b.size) return false; await b.slice(0, 1).arrayBuffer(); return true; } catch (_) { return false; }
-  }
-  let perdidos = [];
-  async function limparArquivosPerdidos(store, out) {
-    const ruim = async (v) => v && typeof v !== 'string' && !(await blobOk(v));
-    const nomeEq = out.nome || out.id;
+  const CAT_FIN = ['Comprovante de pagamento', 'Nota fiscal / cupom', 'Recibo', 'Orçamento / laudo', 'Venda (proposta / contrato)'];
+  const extDe = (t) => (t.includes('pdf') ? 'pdf' : t.includes('png') ? 'png' : t.includes('webp') ? 'webp' : 'jpg');
+  // Sobe os anexos (itens de vencimento) e os arquivos do equipamento que ainda estão no aparelho. Devolve true se algo mudou.
+  // tolerante = envio na hora de anexar: o que não subir agora continua como está e sobe na sincronização.
+  async function enviarDocsDoEquipamento(out, stamp, tolerante) {
     let mudou = false;
+    const sobe = async (blob, caminho) => {
+      try {
+        const ex = await examinar(blob);
+        if (!ex.buf) throw new Error('Arquivo sem condição de envio: ' + ex.motivo);
+        return { ref: await uploadBlob(blob, caminho(extDe(ex.tipo))), tipo: ex.tipo };
+      } catch (e) {
+        if (!tolerante) throw e;
+        console.warn('Cloud: o arquivo não subiu na hora; fica para a sincronização', e);
+        return null;
+      }
+    };
+    if (Array.isArray(out.docs) && out.docs.some((d) => d && d.anexo && typeof d.anexo !== 'string')) {
+      const arr = [];
+      for (const d of out.docs) {
+        const r = (d && d.anexo && typeof d.anexo !== 'string') ? await sobe(d.anexo, (ext) => `doc/${out.id}/${d.id}-${stamp}.${ext}`) : null;
+        if (r) { arr.push({ ...d, anexoTipo: r.tipo, anexo: r.ref }); mudou = true; } else arr.push(d);
+      }
+      out.docs = arr;
+    }
+    if (Array.isArray(out.arquivos) && out.arquivos.some((a) => a && a.ref && typeof a.ref !== 'string')) {
+      const arr = [];
+      for (const a of out.arquivos) {
+        // financeiros na pasta nf/ (só o administrador lê); garantia/documentos em doc/ (equipe lê)
+        const pasta = `${a && CAT_FIN.includes(a.categoria) ? 'nf' : 'doc'}/arq/${out.id}`;
+        const r = (a && a.ref && typeof a.ref !== 'string') ? await sobe(a.ref, (ext) => `${pasta}/${a.id}-${stamp}.${ext}`) : null;
+        if (r) { arr.push({ ...a, tipo: r.tipo, ref: r.ref }); mudou = true; } else arr.push(a);
+      }
+      out.arquivos = arr;
+    }
+    return mudou;
+  }
+  // Na hora de anexar, com internet: o documento sobe direto do que acabou de ser lido, sem depender da cópia guardada
+  // no aparelho (que no iPhone pode se perder). Sem internet ou com erro, devolve o registro como veio.
+  async function enviarDocumentosJa(maq) {
+    if (!isEnabled() || !sb || !session || !navigator.onLine || !maq || !maq.id) return maq;
+    const out = { ...maq };
+    try { await enviarDocsDoEquipamento(out, Date.now().toString(36), true); } catch (e) { console.warn('Cloud: envio na hora falhou', e); return maq; }
+    return out;
+  }
+
+  // Tira do registro os arquivos sem condição de envio e devolve a lista do que saiu (para avisar a pessoa).
+  async function limparArquivosPerdidos(store, out) {
+    const sumidos = [];
+    const motivo = async (v) => { if (!v || typeof v === 'string') return null; const ex = await examinar(v); return ex.buf ? null : ex.motivo; };
+    let mot;
     if (store === 'maquinas') {
-      if (await ruim(out.foto)) { out.foto = null; perdidos.push(`foto de ${nomeEq}`); mudou = true; }
+      const nomeEq = out.nome || out.id;
+      if ((mot = await motivo(out.foto))) { out.foto = null; sumidos.push(`foto de ${nomeEq} — ${mot}`); }
       if (Array.isArray(out.docs)) {
         const arr = [];
         for (const d of out.docs) {
-          if (d && (await ruim(d.anexo))) { const y = { ...d }; delete y.anexo; delete y.anexoNome; delete y.anexoTipo; arr.push(y); perdidos.push(`${d.nome || 'documento'} de ${nomeEq}`); mudou = true; }
-          else arr.push(d);
+          if (d && (mot = await motivo(d.anexo))) {
+            const y = { ...d }; delete y.anexo; delete y.anexoNome; delete y.anexoTipo; arr.push(y);
+            sumidos.push(`${d.nome || 'documento'} de ${nomeEq} — ${mot}`);
+          } else arr.push(d);
         }
         out.docs = arr;
       }
       if (Array.isArray(out.arquivos)) {
         const arr = [];
         for (const a of out.arquivos) {
-          if (a && (await ruim(a.ref))) { perdidos.push(`${a.desc || a.nome || 'arquivo'} de ${nomeEq}`); mudou = true; }
+          if (a && (mot = await motivo(a.ref))) sumidos.push(`${a.desc || a.nome || 'arquivo'} de ${nomeEq} — ${mot}`);
           else arr.push(a);
         }
         out.arquivos = arr;
       }
     } else if (store === 'revisoes') {
-      if (await ruim(out.fotoMedidor)) { out.fotoMedidor = null; perdidos.push('foto do medidor'); mudou = true; }
+      const n = String(out.numero || 0).padStart(4, '0');
+      const onde = (out.tipo === 'os' ? `da OS ${n}` : out.tipo === 'recibo' ? `do recibo ${n}` : 'do lançamento')
+        + (out.data ? ` de ${String(out.data).slice(0, 10).split('-').reverse().join('/')}` : '');
+      if ((mot = await motivo(out.fotoMedidor))) { out.fotoMedidor = null; sumidos.push(`foto do medidor ${onde} — ${mot}`); }
       for (const k of ['fotosMaquina', 'notasFiscais']) {
         if (!Array.isArray(out[k])) continue;
         const arr = [];
-        for (const v of out[k]) { if (await ruim(v)) { perdidos.push(k === 'notasFiscais' ? 'nota fiscal' : 'foto'); mudou = true; } else arr.push(v); }
+        for (const v of out[k]) {
+          if ((mot = await motivo(v))) sumidos.push(`${k === 'notasFiscais' ? 'nota fiscal' : 'foto'} ${onde} — ${mot}`);
+          else arr.push(v);
+        }
         out[k] = arr;
       }
-      for (const k of ['assinaturaMec', 'assinaturaResp', 'assinaturaAdm']) {
-        if (await ruim(out[k])) { out[k] = null; perdidos.push('assinatura'); mudou = true; }
+      for (const [k, nm] of [['assinaturaMec', 'assinatura do mecânico'], ['assinaturaResp', 'assinatura do responsável'], ['assinaturaAdm', 'assinatura do administrador']]) {
+        if ((mot = await motivo(out[k]))) { out[k] = null; sumidos.push(`${nm} ${onde} — ${mot}`); }
       }
     }
-    return mudou;
+    return sumidos;
   }
 
   async function uploadRecordMedia(store, rec) {
     const out = { ...rec };
-    let changed = await limparArquivosPerdidos(store, out);
+    const sumidos = await limparArquivosPerdidos(store, out);
+    let changed = sumidos.length > 0;
     const stamp = Date.now().toString(36);
     if (store === 'maquinas') {
       if (out.foto && typeof out.foto !== 'string') {
@@ -155,33 +266,7 @@ window.Cloud = (() => {
         out.foto = await uploadBlob(out.foto, `maq/${out.id}-${stamp}.${ext}`);
         changed = true;
       }
-      if (Array.isArray(out.docs) && out.docs.some((d) => d && d.anexo && typeof d.anexo !== 'string')) {
-        const arr = [];
-        for (const d of out.docs) {
-          if (d && d.anexo && typeof d.anexo !== 'string') {
-            const t = d.anexo.type || d.anexoTipo || 'application/pdf';
-            const ext = t.includes('pdf') ? 'pdf' : t.includes('png') ? 'png' : t.includes('webp') ? 'webp' : 'jpg';
-            arr.push({ ...d, anexoTipo: t, anexo: await uploadBlob(d.anexo, `doc/${out.id}/${d.id}-${stamp}.${ext}`) });
-          } else arr.push(d);
-        }
-        out.docs = arr;
-        changed = true;
-      }
-      if (Array.isArray(out.arquivos) && out.arquivos.some((a) => a && a.ref && typeof a.ref !== 'string')) {
-        const arr = [];
-        for (const a of out.arquivos) {
-          if (a && a.ref && typeof a.ref !== 'string') {
-            const t = a.ref.type || a.tipo || 'application/pdf';
-            const ext = t.includes('pdf') ? 'pdf' : t.includes('png') ? 'png' : t.includes('webp') ? 'webp' : 'jpg';
-            // financeiros na pasta nf/ (só o administrador lê); garantia/documentos em doc/ (equipe lê)
-            const fin = ['Comprovante de pagamento', 'Nota fiscal / cupom', 'Recibo', 'Orçamento / laudo', 'Venda (proposta / contrato)'].includes(a.categoria);
-            const pasta = fin ? `nf/arq/${out.id}` : `doc/arq/${out.id}`;
-            arr.push({ ...a, tipo: t, ref: await uploadBlob(a.ref, `${pasta}/${a.id}-${stamp}.${ext}`) });
-          } else arr.push(a);
-        }
-        out.arquivos = arr;
-        changed = true;
-      }
+      if (await enviarDocsDoEquipamento(out, stamp, false)) changed = true;
     } else if (store === 'revisoes') {
       if (out.fotoMedidor && typeof out.fotoMedidor !== 'string') {
         out.fotoMedidor = await uploadBlob(out.fotoMedidor, `rev/${out.id}/med-${stamp}.jpg`);
@@ -217,7 +302,7 @@ window.Cloud = (() => {
         out.notasFiscais = arr;
       }
     }
-    return { rec: out, changed };
+    return { rec: out, changed, sumidos };
   }
 
   function extractFinance(rec) {
@@ -317,10 +402,13 @@ window.Cloud = (() => {
     if (!isEnabled() || !api) return;
     if (!session) { setStatus('auth', 'Entrar'); return; }
     if (!navigator.onLine) { setStatus('offline', 'Offline'); return; }
-    if (syncLock) return syncLock;
+    // Pedido que chega com uma sincronização em andamento: ela pode já ter lido a fila, então roda outra logo em seguida
+    // (senão o que foi salvo nesse meio-tempo só subiria no próximo gatilho).
+    if (syncLock) { syncDeNovo = true; return syncLock; }
 
     syncLock = (async () => {
       setStatus('syncing', 'Sincronizando…');
+      let avisarPerdidos = null;
       try {
         await prepareFirstMigration();
         await stripLocalFinance();
@@ -339,7 +427,7 @@ window.Cloud = (() => {
           rejeitadas++;
         };
         let rejeitadas = 0, falhas = 0;
-        perdidos = [];
+        const perdidos = [];
         for (const op of pend) {
          try {
           if (op.store === 'meta' && op.id === 'osSeq') {
@@ -370,9 +458,10 @@ window.Cloud = (() => {
                 notasFiscais: op.finance.notasFiscais || cur.notasFiscais,
               };
             }
-            const { rec, changed } = await uploadRecordMedia(op.store, merged);
+            const { rec, changed, sumidos } = await uploadRecordMedia(op.store, merged);
             rec.atualizadoEm = rec.atualizadoEm || op.at || Date.now();
             if (changed) await api.put(op.store, op.store === 'revisoes' ? stripFinanceObj(rec) : rec);
+            perdidos.push(...sumidos);   // a partir daqui o registro já está gravado no aparelho sem esses arquivos
             const row = op.store === 'maquinas'
               ? { id: rec.id, dados: rec, updated_at: rec.atualizadoEm, deleted_at: null }
               : { id: rec.id, maquina_id: rec.maquinaId || '', dados: rec, updated_at: rec.atualizadoEm, deleted_at: null };
@@ -388,7 +477,7 @@ window.Cloud = (() => {
          }
         }
         if (rejeitadas && api.onPermissaoNegada) try { api.onPermissaoNegada(rejeitadas); } catch (_) {}
-        if (perdidos.length && api.onArquivosPerdidos) try { api.onArquivosPerdidos([...new Set(perdidos)]); } catch (_) {}
+        if (perdidos.length) avisarPerdidos = [...new Set(perdidos)];   // o aviso sai no fim, com a sincronização já concluída
 
         // 2. Pull remote changes
         const lastSync = (await api.getOne('meta', 'lastSyncAt'))?.v || 0;
@@ -444,6 +533,8 @@ window.Cloud = (() => {
         setStatus('err', 'Erro ao sincronizar');
       } finally {
         syncLock = null;
+        if (syncDeNovo) { syncDeNovo = false; scheduleSync(200); }
+        if (avisarPerdidos && api.onArquivosPerdidos) setTimeout(() => { try { api.onArquivosPerdidos(avisarPerdidos); } catch (_) {} }, 60);
       }
     })();
     return syncLock;
@@ -927,5 +1018,7 @@ window.Cloud = (() => {
     aceitesDe,
     aceiteCriar,
     aceiteCancelar,
+    tipoPeloConteudo,
+    enviarDocumentosJa,
   };
 })();

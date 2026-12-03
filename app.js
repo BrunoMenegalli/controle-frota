@@ -1,6 +1,6 @@
 'use strict';
 /* BM Sistemas — Controle de Frota — PWA offline. Dados ficam no aparelho (IndexedDB). */
-const APP_VERSION = '3.15.1';
+const APP_VERSION = '3.15.2';
 const MAX_PX = 1280, JPEG_Q = 0.8;
 
 /* Categorias: definem campos (série x chassi/placa), itens de vencimento e checklist da OS */
@@ -242,6 +242,55 @@ async function compress(file){
     const c=document.createElement('canvas'); c.width=w; c.height=h; c.getContext('2d').drawImage(img,0,0,w,h);
     return await new Promise(res=>c.toBlob(b=>res(b||file),'image/jpeg',JPEG_Q));
   }catch(e){ return file; } finally{ URL.revokeObjectURL(url); }
+}
+/* Arquivo escolhido pela pessoa (PDF ou foto), pronto para guardar no aparelho.
+ * No iPhone, guardar direto o arquivo escolhido pode deixar no aparelho uma cópia vazia, que depois não sobe para a nuvem.
+ * Por isso o conteúdo é lido na hora e guardado como dado em memória. Aqui também se conferem tamanho e tipo:
+ * o servidor só aceita PDF, JPG, PNG e WebP; outras imagens (HEIC, por exemplo) viram JPG. */
+const TIPOS_ARQ=['application/pdf','image/jpeg','image/png','image/webp'];
+function lerArquivo(fl, ms=20000){
+  return new Promise(res=>{ const t=setTimeout(()=>res(null),ms), fim=v=>{ clearTimeout(t); res(v); };
+    try{ (fl.arrayBuffer ? fl.arrayBuffer() : new Promise((ok,er)=>{ const fr=new FileReader(); fr.onload=()=>ok(fr.result); fr.onerror=()=>er(fr.error); fr.readAsArrayBuffer(fl); })).then(fim, ()=>fim(null)); }catch(_){ fim(null); } });
+}
+async function imagemParaJpeg(blob, maxPx=2400, q=0.88){
+  const url=URL.createObjectURL(blob);
+  try{
+    const img=await new Promise((res,rej)=>{ const i=new Image(); i.onload=()=>res(i); i.onerror=rej; i.src=url; });
+    let w=img.naturalWidth, h=img.naturalHeight; if(!w||!h) return null;
+    const k=Math.min(1,maxPx/Math.max(w,h)); w=Math.round(w*k); h=Math.round(h*k);
+    const c=document.createElement('canvas'); c.width=w; c.height=h; const x=c.getContext('2d'); x.fillStyle='#fff'; x.fillRect(0,0,w,h); x.drawImage(img,0,0,w,h);
+    return await new Promise(res=>c.toBlob(b=>res(b||null),'image/jpeg',q));
+  }catch(_){ return null; } finally{ URL.revokeObjectURL(url); }
+}
+async function prepararArquivo(fl){
+  let nome=fl.name||'arquivo';
+  if(fl.size>10*1024*1024) throw new Error(`"${nome}" passa de 10 MB.`);
+  const buf=await lerArquivo(fl);
+  if(!buf || !buf.byteLength || buf.byteLength!==fl.size) throw new Error(`Não consegui ler "${nome}" neste aparelho. Abra o arquivo no app Arquivos (se estiver no iCloud, espere baixar) e escolha de novo.`);
+  let tipo=(window.Cloud && Cloud.tipoPeloConteudo && Cloud.tipoPeloConteudo(buf)) || (TIPOS_ARQ.includes(fl.type)?fl.type:'');
+  let blob=new Blob([buf],{type:tipo||fl.type||''});
+  if(!tipo && /^image\//.test(fl.type||'')){ const j=await imagemParaJpeg(blob); if(j && j.size){ blob=j; tipo='image/jpeg'; nome=nome.replace(/\.[a-z0-9]+$/i,'')+'.jpg'; } }
+  if(!tipo) throw new Error(`"${nome}" não é PDF nem foto. Use PDF, JPG ou PNG.`);
+  return {blob, tipo, nome};
+}
+/* Vários de uma vez: devolve os que deram certo e mostra, em um aviso só, os que não deram. */
+async function prepararArquivos(fls){
+  const prontos=[], erros=[];
+  for(const fl of fls){ try{ prontos.push(await prepararArquivo(fl)); }catch(e){ erros.push(e.message||String(e)); } }
+  if(erros.length) alert(erros.join('\n\n'));
+  return prontos;
+}
+/* Com internet, o documento anexado já sobe na hora (direto do que acabou de ser lido). Sem internet, com erro ou se
+ * demorar demais, o registro é gravado com o arquivo no aparelho e ele sobe na próxima sincronização, como antes. */
+async function comDocumentosEnviados(obj){
+  const temArquivo=(obj.docs||[]).some(d=>d&&d.anexo&&typeof d.anexo!=='string') || (obj.arquivos||[]).some(a=>a&&a.ref&&typeof a.ref!=='string');
+  if(!temArquivo || !(window.Cloud && Cloud.enviarDocumentosJa && Cloud.isEnabled && Cloud.isEnabled() && Cloud.getUser && Cloud.getUser() && navigator.onLine)) return obj;
+  // enquanto envia, a janela fica travada: um segundo toque em "Salvar" criaria o lançamento ou o anexo em dobro
+  const mb=$('#modalBody'), trava=e=>{ e.preventDefault(); e.stopPropagation(); };
+  if(mb){ mb.style.pointerEvents='none'; mb.style.opacity='.6'; mb.addEventListener('submit',trava,true); }
+  toast('Enviando arquivo…',30000);
+  try{ return await new Promise(res=>{ const t=setTimeout(()=>res(obj),25000); Cloud.enviarDocumentosJa(obj).then(v=>{ clearTimeout(t); res(v||obj); }, ()=>{ clearTimeout(t); res(obj); }); }); }
+  finally{ if(mb){ mb.style.pointerEvents=''; mb.style.opacity=''; mb.removeEventListener('submit',trava,true); } $('#toast').hidden=true; }
 }
 function blobToDataURL(b){ return new Promise((res,rej)=>{ const r=new FileReader(); r.onload=()=>res(r.result); r.onerror=rej; r.readAsDataURL(b); }); }
 async function dataURLToBlob(d){ return (await fetch(d)).blob(); }
@@ -540,9 +589,12 @@ function formCrlv(m, d){
   $('#fCrlv',body).onsubmit=async e=>{
     e.preventDefault(); const f=e.target; const fl=f.arq.files&&f.arq.files[0]; if(!fl) return;
     if(fl.size>10*1024*1024){ toast('Arquivo maior que 10 MB'); return; }
-    const atual=await getOne('maquinas',m.id)||m; const vence=f.vence.value;
-    if(!(atual.docs||[]).some(x=>x.id===d.id)){ toast('Item não encontrado. Feche e abra o equipamento de novo.'); return; }
-    const docs=(atual.docs||[]).map(x=>x.id===d.id ? {...x, anexo:fl, anexoNome:fl.name, anexoTipo:fl.type||'application/pdf', obs:f.obs.value.trim(), ...(vence?{vence, override:''}:{})} : x);
+    let arq; try{ arq=await prepararArquivo(fl); }catch(err){ alert(err.message||String(err)); return; }
+    const vence=f.vence.value, obs=f.obs.value.trim();
+    if(!((await getOne('maquinas',m.id)||m).docs||[]).some(x=>x.id===d.id)){ toast('Item não encontrado. Feche e abra o equipamento de novo.'); return; }
+    const env=(await comDocumentosEnviados({id:m.id, docs:[{id:d.id, anexo:arq.blob, anexoTipo:arq.tipo}]})).docs[0];   // com internet, já volta a referência do arquivo
+    const atual=await getOne('maquinas',m.id)||m;
+    const docs=(atual.docs||[]).map(x=>x.id===d.id ? {...x, anexo:env.anexo, anexoNome:arq.nome, anexoTipo:env.anexoTipo||arq.tipo, obs, ...(vence?{vence, override:''}:{})} : x);
     await saveRecord('maquinas',{...atual, docs}); fechar(); toast('CRLV atualizado ✔'); await loadMaquinas(); await calcAlertas(); selecionar(m.id);
   };
 }
@@ -588,7 +640,9 @@ function docsCampoOk(f){ const fls=(f&&f.arqNovo)?[...f.arqNovo.files]:[]; if(fl
 function rotuloReg(r){ return r.tipo==='os' ? 'OS '+pad4(r.numero) : r.tipo==='recibo' ? 'Recibo '+pad4(r.numero) : r.tipo==='venda' ? 'Venda de '+dataBR(r.data) : 'Revisão de '+dataBR(r.data); }
 async function anexarAoRegistro(m, reg, f){
   const fls=(f&&f.arqNovo)?[...f.arqNovo.files]:[]; if(!fls.length || !souAdmin()) return 0;
-  const novos=fls.map(fl=>({id:'a'+uid(), categoria:f.arqCat.value||'Outro', desc:`${rotuloReg(reg)} — ${fl.name.replace(/\.[a-z0-9]+$/i,'')}`, data:reg.data||hoje(), revisaoId:reg.id, nome:fl.name, tipo:fl.type||'application/pdf', ref:fl, criadoEm:Date.now()}));
+  const prontos=await prepararArquivos(fls); if(!prontos.length) return 0;
+  let novos=prontos.map(a=>({id:'a'+uid(), categoria:f.arqCat.value||'Outro', desc:`${rotuloReg(reg)} — ${a.nome.replace(/\.[a-z0-9]+$/i,'')}`, data:reg.data||hoje(), revisaoId:reg.id, nome:a.nome, tipo:a.tipo, ref:a.blob, criadoEm:Date.now()}));
+  novos=(await comDocumentosEnviados({id:m.id, arquivos:novos})).arquivos;   // com internet, já voltam com a referência
   const atual=await getOne('maquinas',m.id)||m;
   await saveRecord('maquinas',{...atual, arquivos:[...(atual.arquivos||[]), ...novos]});
   await loadMaquinas();
@@ -611,7 +665,9 @@ function formArquivo(m, regs, preRev){
   $('#fArq',body).onsubmit=async e=>{
     e.preventDefault(); const f=e.target; const fls=[...f.arq.files]; if(!fls.length) return;
     if(fls.some(x=>x.size>10*1024*1024)){ toast('Algum arquivo passa de 10 MB'); return; }
-    const novos=fls.map(fl=>({id:'a'+uid(), categoria:f.cat.value, desc:f.desc.value.trim()||fl.name, data:f.data.value, revisaoId:f.rev.value||'', nome:fl.name, tipo:fl.type||'application/pdf', ref:fl, criadoEm:Date.now()}));
+    const prontos=await prepararArquivos(fls); if(prontos.length!==fls.length) return;   // algum não pôde ser lido: o aviso já apareceu e o formulário continua aberto
+    let novos=prontos.map(a=>({id:'a'+uid(), categoria:f.cat.value, desc:f.desc.value.trim()||a.nome, data:f.data.value, revisaoId:f.rev.value||'', nome:a.nome, tipo:a.tipo, ref:a.blob, criadoEm:Date.now()}));
+    novos=(await comDocumentosEnviados({id:m.id, arquivos:novos})).arquivos;   // com internet, já voltam com a referência
     const atual=await getOne('maquinas',m.id)||m;
     const obj={...atual, arquivos:[...(atual.arquivos||[]), ...novos]};
     await saveRecord('maquinas',obj); fechar(); toast(novos.length>1?novos.length+' arquivos salvos ✔':'Arquivo salvo ✔'); await loadMaquinas(); selecionar(obj.id);
@@ -1129,7 +1185,9 @@ function photoPicker(container, {multi, initial=[], label}){
     container.querySelectorAll('input[type=file]').forEach(inp=>inp.onchange=async()=>{
       const files=[...inp.files]; if(!files.length) return;
       toast('Processando foto…',1500);
-      for(const f of files){ const b=await compress(f); if(multi) fotos.push(b); else fotos=[b]; }
+      for(const f of files){ let b=await compress(f);
+        if(b===f){ try{ b=(await prepararArquivo(f)).blob; }catch(err){ alert(err.message||String(err)); continue; } }
+        if(multi) fotos.push(b); else fotos=[b]; }
       render();
     });
   };
@@ -2309,9 +2367,10 @@ function formMaquina(m, preset){
     $('#docEd',body).querySelectorAll('.doc-ed').forEach(el=>{ const i=+el.dataset.i;
       el.querySelectorAll('[data-k]').forEach(inp=>inp.oninput=inp.onchange=()=>{ const k=inp.dataset.k; docs[i][k]= k==='prox'?parseBR(inp.value):inp.value; });
       el.querySelector('.pc-rm').onclick=()=>{ docs.splice(i,1); renderDocs(); };
-      const ai=el.querySelector('[data-anexoin]'); if(ai) ai.onchange=()=>{ const fl=ai.files&&ai.files[0]; if(!fl) return;
+      const ai=el.querySelector('[data-anexoin]'); if(ai) ai.onchange=async()=>{ const fl=ai.files&&ai.files[0]; if(!fl) return;
         if(fl.size>10*1024*1024){ toast('Arquivo maior que 10 MB'); return; }
-        docs[i].anexo=fl; docs[i].anexoNome=fl.name; docs[i].anexoTipo=fl.type||'application/pdf'; renderDocs(); };
+        const item=docs[i]; let arq; try{ arq=await prepararArquivo(fl); }catch(err){ alert(err.message||String(err)); ai.value=''; return; }
+        item.anexo=arq.blob; item.anexoNome=arq.nome; item.anexoTipo=arq.tipo; renderDocs(); };
       const ar=el.querySelector('[data-rmanexo]'); if(ar) ar.onclick=()=>{ if(!confirm('Tirar o anexo deste item?')) return; docs[i].anexo=null; docs[i].anexoNome=''; docs[i].anexoTipo=''; renderDocs(); }; });
   }
   renderDocs();
@@ -2327,7 +2386,7 @@ function formMaquina(m, preset){
       docs:docs.filter(d=>d.nome.trim()).map(d=>({...d, nome:d.nome.trim()})),
       ordem: m.ordem ?? (Math.max(-1,...maquinas.map(x=>x.ordem??0))+1)};
     if(foto!==m.foto) obj.credito=null;
-    await saveRecord('maquinas',obj); fechar(); toast('Equipamento salvo ✔'); await loadMaquinas(); await calcAlertas(); selecionar(obj.id);
+    await saveRecord('maquinas',await comDocumentosEnviados(obj)); fechar(); toast('Equipamento salvo ✔'); await loadMaquinas(); await calcAlertas(); selecionar(obj.id);
   };
   if(ed && souAdmin()) $('#bDelM',body).onclick=async()=>{
     const n=(await revsOf(m.id)).length;
@@ -2766,7 +2825,7 @@ $('#btnValores').onclick=()=>{ if(!(window.Cloud&&Cloud.isAdmin&&Cloud.isAdmin()
     onSyncApplied:async()=>{ if(!Cloud.isEnabled()||Cloud.getUser()) await refresh(); },
     onPasswordRecovery:()=>{ renderCloudBtn(); renderValoresBtn(); $('#tabs').innerHTML=''; renderLoginScreen(); formNovaSenha(); },
     onValoresLocked:()=>{ renderValoresBtn(); refresh(); },
-    onArquivosPerdidos:(lista)=>{ alert(`Não foi possível ler ${lista.length>1?'estes arquivos guardados':'este arquivo guardado'} neste aparelho (ficou vazio):\n\n• ${lista.join('\n• ')}\n\nO lançamento foi salvo sem ${lista.length>1?'eles':'ele'}. Anexe de novo pelo app.`); refresh(); },
+    onArquivosPerdidos:(lista)=>{ const v=lista.length>1; alert(`Não consegui enviar ${v?'estes arquivos':'este arquivo'}:\n\n• ${lista.join('\n• ')}\n\nO lançamento foi salvo sem ${v?'eles':'ele'}. Anexe de novo, por favor.`); refresh(); },
     onPermissaoNegada:(n)=>{ toast(`${n} alteraç${n>1?'ões':'ão'} não permitida${n>1?'s':''}: só o administrador altera registros já lançados.`,5000); refresh(); },
     onAuthChanged:async(sess)=>{ renderCloudBtn(); renderValoresBtn(); if(Cloud.isRecovery()){ $('#tabs').innerHTML=''; renderLoginScreen(); formNovaSenha(); return; } if(sess){ await Cloud.syncNow(); await refresh(); mostrarBanner(); if(Cloud.precisaTrocarSenha()) formNovaSenha(null,null,true); } else if(Cloud.isEnabled() && !ASSINAR){ renderLoginScreen(); } }
   }) : {enabled:false};

@@ -54,6 +54,13 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 - **Assistente:** lança e corrige equipamentos, documentos, revisões, OS, recibos, compras e saídas. Não vê custos, não finaliza OS, não altera OS finalizada e não exclui nada.
 - Regras no banco em `supabase/papel-assistente.sql` (já aplicado). Em **Gerenciar acessos** dá para liberar como Membro ou Assistente.
 
+## v3.15.2 — Envio de arquivos refeito (o "CRLV vazio" do iPhone)
+- **Causa**: no iPhone, o arquivo escolhido em "Arquivos" e guardado direto no aparelho podia ficar vazio por dentro (informava o tamanho certo, mas a leitura não devolvia o conteúdo). O envio saía sem corpo, o servidor recusava ("No content provided") e a sincronização ficava com erro a cada tentativa.
+- **Ao anexar**: o conteúdo é lido na hora e conferido (tamanho, e tipo pelo começo do arquivo). Com internet, o documento já sobe nesse momento; sem internet, fica guardado como dado em memória e sobe depois. Arquivo ilegível, acima de 10 MB ou que não é PDF/JPG/PNG/WebP é recusado ali mesmo, com aviso. Outras imagens (HEIC, por exemplo) viram JPG.
+- **Ao sincronizar**: cada arquivo é lido inteiro e conferido antes do envio, e o que sobe são os bytes lidos. O que não tem como ser enviado sai do registro e o app avisa qual foi, para anexar de novo (o restante do lançamento sobe normalmente).
+- Alteração salva enquanto uma sincronização está em andamento sobe logo em seguida (antes só no próximo gatilho).
+- Enquanto um documento sobe, a janela fica travada para não salvar em dobro.
+
 ## v3.15.1 — Sincronização não trava mais por um arquivo
 - Arquivo guardado no aparelho que ficou vazio/ilegível sai do registro e o app avisa para anexar de novo (antes travava toda a sincronização).
 - Um registro que falha ao enviar fica na fila, mas não impede os outros nem o download das novidades.
