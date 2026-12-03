@@ -57,6 +57,7 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 ## v3.15.0 — Cupom e comprovante juntos no PDF da compra
 - O PDF da compra/revisão traz, na mesma página, as imagens dos documentos anexados a ela (cupom, nota, comprovante), lado a lado e sem cortes; PDF anexado continua só em Documentos.
 - Quem não é administrador não vê os documentos financeiros no PDF.
+
 ## v3.14.0 — Assinatura por link nas vendas
 
 - Na venda, **🔗 Gerar link para o comprador assinar**: escolhe o PDF anexado à venda (ou escreve as condições), a frase de aceite e a validade do link.
