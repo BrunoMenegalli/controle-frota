@@ -1,6 +1,6 @@
 'use strict';
 /* BM Sistemas — Controle de Frota — PWA offline. Dados ficam no aparelho (IndexedDB). */
-const APP_VERSION = '3.14.0';
+const APP_VERSION = '3.15.0';
 const MAX_PX = 1280, JPEG_Q = 0.8;
 
 /* Categorias: definem campos (série x chassi/placa), itens de vencimento e checklist da OS */
@@ -1830,14 +1830,24 @@ async function pdfOS(m,r){
 
 /* ---------- PDF do lançamento simples (revisão / serviço ou compra de peça) ----------
  * Mesmo padrão da OS: uma página, foto e dados do equipamento, estilo colorido ou fundo branco. */
+/* Documentos anexados ao lançamento (cupom, nota, comprovante) que são imagem: vão juntos no PDF da compra/revisão.
+ * PDF anexado não entra (fica em Documentos). Quem não é administrador não vê os financeiros, nem no PDF. */
+const DOC_ORDEM=['Nota fiscal / cupom','Comprovante de pagamento','Recibo','Orçamento / laudo'];
+function docsDoRegistro(m, r){
+  const ord=(a)=>{ const i=DOC_ORDEM.indexOf(a.categoria); return i<0?DOC_ORDEM.length:i; };
+  return (m.arquivos||[]).filter(a=>a && a.ref && a.revisaoId===r.id && !/pdf/i.test(a.tipo||'') && (souAdmin() || !CAT_FIN.includes(a.categoria)))
+    .sort((a,b)=>ord(a)-ord(b) || (a.criadoEm||0)-(b.criadoEm||0)).slice(0,3);
+}
 async function montarPDFRegistro(m, r, opts){
   r=recVis(r);
+  try{ const atual=await getOne('maquinas', m.id); if(atual && Array.isArray(atual.arquivos)) m={...m, arquivos:atual.arquivos}; }catch(_){}
   const P=pdfPaleta((opts&&opts.estilo)||pdfEstilo());
   const jsPDF = await ensurePDF();
   const [logo, foto, fMed, sAdm] = await Promise.all([imgData('icons/icon-192.png',192,'image/png'), imgData(m.foto,900), imgData(r.fotoMedidor,900),
     imgData(pagAssinado(r) ? await carimboPagador(r) : null,900,'image/png')]);
   const fotosMaq = (await Promise.all((r.fotosMaquina||[]).slice(0,6).map(b=>imgData(b,900)))).filter(Boolean);
-  const img={logo, foto, fMed, fotosMaq, sAdm};
+  const docs = (await Promise.all(docsDoRegistro(m, r).map(async a=>{ const i=await imgData(a.ref,1400); return i ? {i, c:a.desc||a.categoria||'Documento'} : null; }))).filter(Boolean);
+  const img={logo, foto, fMed, fotosMaq, sAdm, docs};
   const novo=()=>new jsPDF({unit:'mm', format:'a4', compress:true});
   let doc=null;
   for(const k of [1.12, 1.06, 1, 0.94, 0.88, 0.82, 0.78]){ const d=desenharRegistro(novo(), m, r, img, P, k); if(d.getNumberOfPages()===1){ doc=d; break; } }
@@ -1906,9 +1916,31 @@ function desenharRegistro(doc, m, r, img, P, k){
       doc.setFont('helvetica','normal'); doc.setFontSize(fs(7)); doc.setTextColor(...P.GR); doc.text(pdfTxt(f.c),x+cw/2,y+ch+3,{align:'center'}); });
   }
 
+  if(fts.length) y+=(fts.length<=3?40:31)*k+6.5;
+
+  // Cupom / comprovante juntos: ocupam o espaço que sobra acima da assinatura, lado a lado, sem cortar nada
+  if(img.docs && img.docs.length){
+    const ds=img.docs, gap=4, altAss=4.5+19*k+1+10.5*k+2, tc=fs(6.5), lh=tc*0.42;
+    const titDoc=compra?'DOCUMENTOS DA COMPRA':'DOCUMENTOS DA REVISÃO';
+    const caberEm=(hh)=>ds.map(d=>Math.min(d.i.w*(hh/d.i.h), (CW-gap*(ds.length-1))/ds.length));
+    let ch=Math.min(150, fimPag-y-4.5-lh*3-2-altAss);
+    if(ch<(k>0.8?100:60)){ doc.addPage(); y=mg.top; ch=Math.min(150, fimPag-y-4.5-lh*3-2-altAss); }
+    const ws=caberEm(ch), hs=ds.map((d,j)=>d.i.h*(ws[j]/d.i.w)), hmax=Math.max(...hs);
+    const tot=ws.reduce((a,b)=>a+b,0)+gap*(ds.length-1);
+    doc.setFont('helvetica','bold'); doc.setFontSize(fs(8)); doc.setTextColor(...P.NAVY); doc.text(titDoc,M,y+3); y+=4.5;
+    let x=M+(CW-tot)/2; doc.setFontSize(tc); let capMax=0;
+    ds.forEach((d,j)=>{ const w=ws[j], h=hs[j], yy=y+(hmax-h);
+      doc.setDrawColor(...P.LIN); doc.setLineWidth(0.2); doc.rect(x-0.4,yy-0.4,w+0.8,h+0.8,'S');
+      doc.addImage(d.i.data,'JPEG',x,yy,w,h);
+      doc.setFont('helvetica','normal'); doc.setTextColor(...P.GR);
+      const ls=doc.splitTextToSize(pdfTxt(d.c), Math.max(w,28)).slice(0,3);
+      ls.forEach((t,q)=>doc.text(t,x+w/2,y+hmax+2.6+q*lh,{align:'center'})); capMax=Math.max(capMax,ls.length);
+      x+=w+gap; });
+    y+=hmax+2+capMax*lh+2;
+  }
+
   // Assinatura do administrador (carimbo digital, ou linha em branco para assinar à mão)
-  { if(fts.length) y+=(fts.length<=3?40:31)*k+6.5;
-    const bx=19*k, sw=(CW-10)/3, alt=4.5+bx+1+10.5*k;
+  { const bx=19*k, sw=(CW-10)/3, alt=4.5+bx+1+10.5*k;
     if(y+alt>fimPag+1){ doc.addPage(); y=mg.top; }
     doc.setFont('helvetica','bold'); doc.setFontSize(fs(8)); doc.setTextColor(...P.NAVY); doc.text('ASSINATURA',M,y+3); y+=4.5;
     const x=W-M-sw, yl=y+bx+1, s2=img.sAdm;
