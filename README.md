@@ -54,6 +54,15 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 - **Assistente:** lança e corrige equipamentos, documentos, revisões, OS, recibos, compras e saídas. Não vê custos, não finaliza OS, não altera OS finalizada e não exclui nada.
 - Regras no banco em `supabase/papel-assistente.sql` (já aplicado). Em **Gerenciar acessos** dá para liberar como Membro ou Assistente.
 
+## v3.16.0 — Lançamento privado
+- O administrador pode marcar uma revisão, uma compra ou uma OS como **🔒 Lançamento privado** (caixa no fim do formulário). A partir daí só ele vê o lançamento, o valor e os arquivos dele. No histórico o lançamento aparece com o selo **🔒 Privado**.
+- **A regra vale no banco, não só na tela** (`supabase/lancamento-privado.sql`, já aplicado no projeto): para os outros logins o lançamento não existe. O custo dele sai dos valores que o assistente recebe e do "Total gasto" que ele vê.
+- **Arquivos**: os de um lançamento privado ficam guardados no próprio lançamento (e não no cadastro do equipamento, que a equipe toda lê) e sobem para a pasta que só o administrador abre. Fotos e arquivos ligados a um lançamento privado ficam bloqueados para os outros logins em qualquer pasta.
+- Marcar ou desmarcar depois leva os arquivos junto (do equipamento para o lançamento e de volta). Quem já tinha o lançamento no aparelho perde a cópia na sincronização seguinte, depois de atualizar o app.
+- As **vendas**, que o app já mostrava só ao administrador, passaram a ter a mesma proteção no banco.
+- Recibos e movimentos do almoxarifado não têm a opção.
+- `AGENTS.md`, na raiz, reúne as regras do projeto para quem for mexer no código (pessoa ou IA).
+
 ## v3.15.2 — Envio de arquivos refeito (o "CRLV vazio" do iPhone)
 - **Causa**: no iPhone, o arquivo escolhido em "Arquivos" e guardado direto no aparelho podia ficar vazio por dentro (informava o tamanho certo, mas a leitura não devolvia o conteúdo). O envio saía sem corpo, o servidor recusava ("No content provided") e a sincronização ficava com erro a cada tentativa.
 - **Ao anexar**: o conteúdo é lido na hora e conferido (tamanho, e tipo pelo começo do arquivo). Com internet, o documento já sobe nesse momento; sem internet, fica guardado como dado em memória e sobe depois. Arquivo ilegível, acima de 10 MB ou que não é PDF/JPG/PNG/WebP é recusado ali mesmo, com aviso. Outras imagens (HEIC, por exemplo) viram JPG.

@@ -190,8 +190,8 @@ window.Cloud = (() => {
     if (Array.isArray(out.arquivos) && out.arquivos.some((a) => a && a.ref && typeof a.ref !== 'string')) {
       const arr = [];
       for (const a of out.arquivos) {
-        // financeiros na pasta nf/ (só o administrador lê); garantia/documentos em doc/ (equipe lê)
-        const pasta = `${a && CAT_FIN.includes(a.categoria) ? 'nf' : 'doc'}/arq/${out.id}`;
+        // financeiros e arquivos de lançamento privado na pasta nf/ (só o administrador lê); garantia/documentos em doc/ (equipe lê)
+        const pasta = `${a && (a.priv || CAT_FIN.includes(a.categoria)) ? 'nf' : 'doc'}/arq/${out.id}`;   // priv = arquivo de lançamento privado
         const r = (a && a.ref && typeof a.ref !== 'string') ? await sobe(a.ref, (ext) => `${pasta}/${a.id}-${stamp}.${ext}`) : null;
         if (r) { arr.push({ ...a, tipo: r.tipo, ref: r.ref }); mudou = true; } else arr.push(a);
       }
@@ -248,6 +248,14 @@ window.Cloud = (() => {
         }
         out[k] = arr;
       }
+      if (Array.isArray(out.arquivos)) {   // arquivos de lançamento privado
+        const arr = [];
+        for (const a of out.arquivos) {
+          if (a && (mot = await motivo(a.ref))) sumidos.push(`${a.desc || a.nome || 'arquivo'} ${onde} — ${mot}`);
+          else arr.push(a);
+        }
+        out.arquivos = arr;
+      }
       for (const [k, nm] of [['assinaturaMec', 'assinatura do mecânico'], ['assinaturaResp', 'assinatura do responsável'], ['assinaturaAdm', 'assinatura do administrador']]) {
         if ((mot = await motivo(out[k]))) { out[k] = null; sumidos.push(`${nm} ${onde} — ${mot}`); }
       }
@@ -300,6 +308,11 @@ window.Cloud = (() => {
           } else if (v) arr.push(v);
         }
         out.notasFiscais = arr;
+      }
+      // Arquivos de lançamento privado ficam no próprio lançamento e sobem para a pasta que só o administrador lê.
+      if (Array.isArray(out.arquivos) && out.arquivos.some((a) => a && a.ref && typeof a.ref !== 'string')) {
+        const tmp = { id: out.maquinaId || out.id, arquivos: out.arquivos };
+        if (await enviarDocsDoEquipamento(tmp, stamp, false)) { out.arquivos = tmp.arquivos; changed = true; }
       }
     }
     return { rec: out, changed, sumidos };
@@ -520,6 +533,9 @@ window.Cloud = (() => {
           }
         }
 
+        // 3. Quem não é administrador tira do aparelho o que passou a ser só do administrador (lançamento privado, venda).
+        if (!isAdmin()) { try { if (await limparOcultos()) changedAny = true; } catch (e) { console.warn('Cloud: conferência de lançamentos privados falhou', e); } }
+
         await api.put('meta', { k: 'cloudMigrated', v: true });
         await api.put('meta', { k: 'lastSyncAt', v: maxTs || Date.now() });
         status.lastAt = Date.now();
@@ -538,6 +554,28 @@ window.Cloud = (() => {
       }
     })();
     return syncLock;
+  }
+
+  /* Lançamento privado: o banco deixa de entregar o registro a quem não é administrador, mas a cópia baixada antes continuaria
+   * no aparelho. Aqui o aparelho pergunta ao banco quais dos lançamentos que ELE tem viraram só do administrador e apaga esses.
+   * O banco só responde sobre os ids enviados, e nada responde ao administrador. */
+  async function limparOcultos() {
+    const locais = await api.getAll('revisoes');
+    let n = 0;
+    for (let i = 0; i < locais.length; i += 2000) {
+      const ids = locais.slice(i, i + 2000).map((r) => r.id).filter(Boolean);
+      if (!ids.length) continue;
+      const { data, error } = await sb.rpc('frota_revisoes_ocultas', { p_ids: ids });
+      if (error) throw error;
+      for (const x of data || []) {
+        const id = typeof x === 'string' ? x : (x && (x.frota_revisoes_ocultas || x.id));
+        if (!id) continue;
+        await api.del('revisoes', id);
+        await api.del('pending', `revisoes:${id}`);
+        n++;
+      }
+    }
+    return n;
   }
 
   function startRealtime() {

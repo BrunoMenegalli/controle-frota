@@ -1,6 +1,6 @@
 'use strict';
 /* BM Sistemas — Controle de Frota — PWA offline. Dados ficam no aparelho (IndexedDB). */
-const APP_VERSION = '3.15.2';
+const APP_VERSION = '3.16.0';
 const MAX_PX = 1280, JPEG_Q = 0.8;
 
 /* Categorias: definem campos (série x chassi/placa), itens de vencimento e checklist da OS */
@@ -32,6 +32,16 @@ const isFab = (m)=> (CATS[m.categoria]||{}).grupo==='fabrica';
 const souAdmin = ()=> !(window.Cloud && Cloud.isEnabled && Cloud.isEnabled()) || !!(Cloud.isAdmin && Cloud.isAdmin());
 /* Assistente: lança e corrige tudo, mas não vê custos, não finaliza OS, não altera OS finalizada e não exclui. */
 const podeLancar = ()=> souAdmin() || !!(window.Cloud && Cloud.papel && Cloud.papel()==='assistente');
+/* Lançamento privado: marcado pelo administrador, só ele vê. O banco não entrega o registro, os valores nem os arquivos aos
+   outros logins (regras em supabase/lancamento-privado.sql). Só existe com a nuvem ligada; sem nuvem o aparelho já é de uma pessoa só. */
+const ehPrivado = (r)=> !!(r && r.privado);
+const podePrivar = ()=> !!(window.Cloud && Cloud.isEnabled && Cloud.isEnabled() && Cloud.isAdmin && Cloud.isAdmin());
+const seloPrivado = (r)=> ehPrivado(r) ? '<span class="tag-os priv" title="Só o administrador vê">🔒 Privado</span> ' : '';
+const avisoPrivadoHTML = (r)=> ehPrivado(r) ? '<div class="os-status priv">🔒 Privado: só o administrador vê</div>' : '';
+function privadoCampoHTML(r){
+  return podePrivar() ? `<label class="chk" style="white-space:normal;align-items:flex-start"><input type="checkbox" name="privado"${ehPrivado(r)?' checked':''}><span>🔒 <b>Lançamento privado</b><br><small>Só você (administrador) vê este lançamento, o valor e os arquivos dele.</small></span></label>` : '';
+}
+function privadoLer(f, obj){ if(!f.privado) return; if(f.privado.checked) obj.privado=true; else delete obj.privado; }
 const statusOS = (r)=> r.aprovadoEm ? 'Finalizada' : 'Aguardando aprovação';
 const isVeic = (m)=> (CATS[m.categoria]||{}).grupo==='veiculo';
 /* Proprietários (custo e resultado separados por dono) e situação do equipamento.
@@ -605,6 +615,8 @@ function arquivosDe(m, regs){
   const out=[];
   (m.arquivos||[]).forEach(a=>out.push({src:'arq', id:a.id, titulo:a.desc||a.categoria||'Arquivo', cat:a.categoria||'Outro', data:a.data||'', ref:a.ref, nome:a.nome, tipo:a.tipo, revisaoId:a.revisaoId}));
   (m.docs||[]).filter(d=>d.anexo).forEach(d=>out.push({src:'doc', id:d.id, titulo:d.nome, cat:'Documento do veículo', data:'', ref:d.anexo, nome:d.anexoNome, tipo:d.anexoTipo}));
+  // arquivos de lançamento privado ficam no próprio lançamento (ver guardarNoRegistro)
+  (regs||[]).forEach(r=>(Array.isArray(r.arquivos)?r.arquivos:[]).forEach(x=>{ if(x) out.push({src:'reg', id:x.id, titulo:x.desc||x.categoria||'Arquivo', cat:x.categoria||'Outro', data:x.data||'', ref:x.ref, nome:x.nome, tipo:x.tipo, revisaoId:r.id, priv:true}); }));
   if(valoresLiberados()) (regs||[]).forEach(r=>(r.notasFiscais||[]).forEach((nf,i)=>out.push({src:'nf', id:r.id+'#'+i, titulo:`Nota fiscal ${i+1} — ${r.tipo==='os'?'OS '+pad4(r.numero):dataBR(r.data)}`, cat:'Nota fiscal / cupom', data:r.data||'', ref:nf, tipo:'image/jpeg', revisaoId:r.id})));
   return out.sort((a,b)=>(b.data||'').localeCompare(a.data||''));
 }
@@ -619,7 +631,7 @@ async function listaArquivos(m, osRef){
     arqs=[...daOS, ...resto.map(a=>({...a, outro:true}))];
   }
   const linha=(a,i)=>`<button class="item" data-la="${i}"><div class="th th-os">${/pdf/.test(a.tipo||'')?'📄':'🖼️'}</div>
-    <div class="meta"><b>${esc(a.titulo)}</b><span>${esc(a.cat)}${a.data?' · '+dataBR(a.data):''}${a.outro?' · do veículo':''}</span></div></button>`;
+    <div class="meta"><b>${esc(a.titulo)}</b><span>${esc(a.cat)}${a.data?' · '+dataBR(a.data):''}${a.outro?' · do veículo':''}${a.priv?' · 🔒 privado':''}</span></div></button>`;
   const body=abrir(titulo, `
     <div class="list">${arqs.length?arqs.map(linha).join(''):`<div class="empty">Nenhum documento anexado${souAdmin()?' ainda.':'.'}</div>`}</div>
     ${souAdmin()?`<button class="btn ghost mt8" id="laAdd">＋ Anexar documento${osRef?(osRef.tipo==='os'?' a esta OS':osRef.tipo==='recibo'?' a este recibo':osRef.tipo==='venda'?' a esta venda':' a esta revisão'):''}</button>`:''}
@@ -642,13 +654,38 @@ async function anexarAoRegistro(m, reg, f){
   const fls=(f&&f.arqNovo)?[...f.arqNovo.files]:[]; if(!fls.length || !souAdmin()) return 0;
   const prontos=await prepararArquivos(fls); if(!prontos.length) return 0;
   let novos=prontos.map(a=>({id:'a'+uid(), categoria:f.arqCat.value||'Outro', desc:`${rotuloReg(reg)} — ${a.nome.replace(/\.[a-z0-9]+$/i,'')}`, data:reg.data||hoje(), revisaoId:reg.id, nome:a.nome, tipo:a.tipo, ref:a.blob, criadoEm:Date.now()}));
+  if(ehPrivado(reg)) return guardarNoRegistro(m, reg, novos);
   novos=(await comDocumentosEnviados({id:m.id, arquivos:novos})).arquivos;   // com internet, já voltam com a referência
   const atual=await getOne('maquinas',m.id)||m;
   await saveRecord('maquinas',{...atual, arquivos:[...(atual.arquivos||[]), ...novos]});
   await loadMaquinas();
   return novos.length;
 }
-function nDocsDe(m, r){ return (m.arquivos||[]).filter(a=>a.revisaoId===r.id && (souAdmin() || !CAT_FIN.includes(a.categoria))).length; }
+/* Arquivos de lançamento privado: ficam guardados no próprio lançamento (r.arquivos), e não no cadastro do equipamento, que a equipe
+   toda lê. Sobem para a pasta que só o administrador abre (marca priv). */
+async function guardarNoRegistro(m, reg, novos){
+  novos=(await comDocumentosEnviados({id:m.id, arquivos:novos.map(a=>({...a, priv:true}))})).arquivos;   // com internet, já voltam com a referência
+  const base=await getOne('revisoes',reg.id)||semFinanceiro({...reg});
+  await saveRecord('revisoes',{...base, arquivos:[...(Array.isArray(base.arquivos)?base.arquivos:[]), ...novos]});
+  return novos.length;
+}
+/* Ao marcar ou desmarcar "privado" num lançamento que já tem arquivos, eles mudam de lugar junto: privado = no próprio lançamento;
+   não privado = no equipamento, como sempre foi. Primeiro grava no destino, depois tira da origem (nunca fica sem o arquivo).
+   Devolve o que ainda falta fazer depois de salvar o lançamento, ou null.
+   Ao desmarcar, o arquivo continua na pasta do administrador: a equipe vê a linha, mas só o administrador abre. */
+async function trocaPrivado(m, obj, eraPrivado){
+  const agora=ehPrivado(obj); if(agora===!!eraPrivado) return null;
+  const maq=await getOne('maquinas',m.id)||m;
+  if(agora){
+    const meus=(maq.arquivos||[]).filter(a=>a && a.revisaoId===obj.id); if(!meus.length) return null;
+    obj.arquivos=[...(Array.isArray(obj.arquivos)?obj.arquivos:[]), ...meus.map(a=>({...a, priv:true}))];
+    return async()=>{ const at=await getOne('maquinas',m.id)||maq; await saveRecord('maquinas',{...at, arquivos:(at.arquivos||[]).filter(a=>!(a && a.revisaoId===obj.id))}); await loadMaquinas(); };
+  }
+  const meus=Array.isArray(obj.arquivos)?obj.arquivos:[]; delete obj.arquivos;
+  if(meus.length){ await saveRecord('maquinas',{...maq, arquivos:[...(maq.arquivos||[]), ...meus.map(a=>{ const y={...a, revisaoId:obj.id}; delete y.priv; return y; })]}); await loadMaquinas(); }
+  return null;
+}
+function nDocsDe(m, r){ return (m.arquivos||[]).filter(a=>a.revisaoId===r.id && (souAdmin() || !CAT_FIN.includes(a.categoria))).length + (Array.isArray(r.arquivos)?r.arquivos.length:0); }
 function formArquivo(m, regs, preRev){
   const oss=(regs||[]).filter(r=>r.tipo==='os'||r.tipo==='recibo'||r.tipo==='venda'||r.tipo==='revisao'||!r.tipo);
   const preVenda=oss.some(r=>r.id===preRev && r.tipo==='venda');
@@ -657,7 +694,7 @@ function formArquivo(m, regs, preRev){
       <label class="f"><span>Tipo</span><select class="in" name="cat">${CAT_ARQ.map(c=>`<option${preVenda&&c===CAT_VENDA?' selected':''}>${esc(c)}</option>`).join('')}</select></label>
       <label class="f"><span>Descrição</span><input class="in" name="desc" placeholder="Ex.: PIX para-brisa — Globo Parabrisas"></label>
       <label class="f"><span>Data</span><input class="in" type="date" name="data" value="${hoje()}"></label>
-      <label class="f"><span>Vincular a (opcional)</span><select class="in" name="rev"><option value="">— nenhum —</option>${oss.map(r=>`<option value="${esc(r.id)}"${preRev===r.id?' selected':''}>${r.tipo==='os'?'OS '+pad4(r.numero):r.tipo==='recibo'?'Recibo '+pad4(r.numero):r.tipo==='venda'?'Venda':'Revisão'} · ${dataBR(r.data)}</option>`).join('')}</select></label>
+      <label class="f"><span>Vincular a (opcional)</span><select class="in" name="rev"><option value="">— nenhum —</option>${oss.map(r=>`<option value="${esc(r.id)}"${preRev===r.id?' selected':''}>${ehPrivado(r)?'🔒 ':''}${r.tipo==='os'?'OS '+pad4(r.numero):r.tipo==='recibo'?'Recibo '+pad4(r.numero):r.tipo==='venda'?'Venda':'Revisão'} · ${dataBR(r.data)}</option>`).join('')}</select></label>
       <label class="f"><span>Arquivo(s) — PDF ou foto, até 10 MB cada</span><input class="in" type="file" name="arq" accept="application/pdf,image/*" multiple required></label>
       <button class="btn pri" type="submit">💾 Salvar arquivo</button>
       <p class="note">Fica guardado no equipamento para consulta e reimpressão. Comprovantes, notas, recibos, orçamentos e documentos de venda: só o administrador vê. Garantias, documentos e outros: o assistente também vê (sem alterar).</p>
@@ -667,6 +704,8 @@ function formArquivo(m, regs, preRev){
     if(fls.some(x=>x.size>10*1024*1024)){ toast('Algum arquivo passa de 10 MB'); return; }
     const prontos=await prepararArquivos(fls); if(prontos.length!==fls.length) return;   // algum não pôde ser lido: o aviso já apareceu e o formulário continua aberto
     let novos=prontos.map(a=>({id:'a'+uid(), categoria:f.cat.value, desc:f.desc.value.trim()||a.nome, data:f.data.value, revisaoId:f.rev.value||'', nome:a.nome, tipo:a.tipo, ref:a.blob, criadoEm:Date.now()}));
+    const alvo=f.rev.value?await getOne('revisoes',f.rev.value):null;
+    if(ehPrivado(alvo)){ const n=await guardarNoRegistro(m, alvo, novos); fechar(); toast(n>1?n+' arquivos salvos ✔':'Arquivo salvo ✔'); await loadMaquinas(); selecionar(m.id); return; }
     novos=(await comDocumentosEnviados({id:m.id, arquivos:novos})).arquivos;   // com internet, já voltam com a referência
     const atual=await getOne('maquinas',m.id)||m;
     const obj={...atual, arquivos:[...(atual.arquivos||[]), ...novos]};
@@ -751,7 +790,7 @@ async function renderMaquina(m){
       <div class="docs">${docs.length?docs.map(({d,s})=>`<div class="doc ${s.st}"><div><b>${esc(d.nome)}</b><small>${esc(s.det)}</small>${obsDoc(d,s)}${d.anexo?`<button type="button" class="chip mt8" data-anexo="${esc(d.id)}">📎 ${esc(d.anexoNome||'Ver anexo')}</button> `:''}${veic&&podeLancar()&&ehCrlv(d)?`<button type="button" class="chip mt8" data-crlv="${esc(d.id)}">🔄 Gerar / atualizar CRLV</button>`:''}</div>${pill(s)}</div>`).join(''):`<div class="empty">Nenhum item. Toque em ✎ para adicionar.</div>`}</div>
       ${verArq?`<h3 class="sec">📁 Arquivos${souAdmin()?' e comprovantes <button class="lnk" id="bArqAdd">＋ adicionar</button>':''}</h3>
       <div class="list" id="arqs">${arqs.length?arqs.map((a,i)=>`<button class="item" data-arq="${i}"><div class="th th-os">${/pdf/.test(a.tipo||'')?'📄':'🖼️'}</div>
-        <div class="meta"><b>${esc(a.titulo)}</b><span>${esc(a.cat)}${a.data?' · '+dataBR(a.data):''}${a.revisaoId&&a.src==='arq'?' · vinculado':''}</span></div></button>`).join(''):`<div class="empty">${souAdmin()?'Nenhum arquivo. Toque em <b>＋ adicionar</b> para guardar comprovantes, notas e recibos.':'Nenhum arquivo.'}</div>`}</div>`:''}
+        <div class="meta"><b>${esc(a.titulo)}</b><span>${esc(a.cat)}${a.data?' · '+dataBR(a.data):''}${a.revisaoId&&a.src==='arq'?' · vinculado':''}${a.priv?' · 🔒 privado':''}</span></div></button>`).join(''):`<div class="empty">${souAdmin()?'Nenhum arquivo. Toque em <b>＋ adicionar</b> para guardar comprovantes, notas e recibos.':'Nenhum arquivo.'}</div>`}</div>`:''}
       <h3 class="sec">Histórico ${nOS?`· ${nOS} OS`:''}${nRec?` · ${nRec} recibo${nRec>1?'s':''}`:''}${nVen?` · ${nVen} venda${nVen>1?'s':''}`:''}</h3>
       <div class="list" id="hist">${regs.length?regs.map(r=>itemRev(m,r)).join(''):`<div class="empty">Nenhum registro ainda.<br>Toque em <b>Nova Ordem de Serviço</b> para começar.</div>`}</div>
       ${m.credito?`<p class="credit-line">Foto: ${esc(m.credito.autor)} — ${esc(m.credito.licenca)}${m.credito.obs?' · '+esc(m.credito.obs):''}</p>`:''}
@@ -762,7 +801,8 @@ async function renderMaquina(m){
     if(souAdmin()) $('#bArqAdd').onclick=()=>formArquivo(m, regs);
     main.querySelectorAll('[data-arq]').forEach(b=>b.onclick=()=>{ const a=arqs[+b.dataset.arq]; if(!a) return;
       abrirArquivo(a.ref, a.nome, a.tipo, a.titulo+' — '+m.nome, `${a.cat}-${m.nome}-${a.data||''}`,
-        a.src==='arq' && souAdmin() ? async()=>{ const atual=await getOne('maquinas',m.id)||m; await saveRecord('maquinas',{...atual, arquivos:(atual.arquivos||[]).filter(x=>x.id!==a.id)}); fechar(); toast('Arquivo removido'); await loadMaquinas(); selecionar(m.id); } : null); });
+        a.src==='arq' && souAdmin() ? async()=>{ const atual=await getOne('maquinas',m.id)||m; await saveRecord('maquinas',{...atual, arquivos:(atual.arquivos||[]).filter(x=>x.id!==a.id)}); fechar(); toast('Arquivo removido'); await loadMaquinas(); selecionar(m.id); }
+        : a.src==='reg' && souAdmin() ? async()=>{ const rr=await getOne('revisoes',a.revisaoId); if(rr) await saveRecord('revisoes',{...rr, arquivos:(Array.isArray(rr.arquivos)?rr.arquivos:[]).filter(x=>x && x.id!==a.id)}); fechar(); toast('Arquivo removido'); await refresh(); } : null); });
   }
   $('#bOS').onclick=()=>formOS(m);
   if(podeLancar()){ $('#bNova').onclick=()=>formRevisao(m); $('#bRecibo').onclick=()=>formRecibo(m); if($('#bVenda')) $('#bVenda').onclick=()=>formVenda(m); $('#bDocsArq').onclick=()=>listaArquivos(m); $('#bEtqM').onclick=()=>formEtiquetaEquip(m); $('#bEditM').onclick=()=>formMaquina(m); $('#bEdD').onclick=()=>formMaquina(m); }
@@ -773,7 +813,7 @@ function itemRev(m,r){
   if(r.tipo==='saida') return `<button class="item" data-id="${esc(r.id)}"><div class="th th-os">📦</div>
     <div class="meta"><b><span class="tag-os rec">Almoxarifado</span> ${dataBR(r.data)}</b><span>${esc(r.retiradoPor||'—')}</span><span>${esc((r.pecas||[]).map(l=>`${fmtQ(l.qtd)} ${l.desc}`).join(', '))}</span></div></button>`;
   if(r.tipo==='recibo') return `<button class="item" data-id="${esc(r.id)}">${(r.fotosMaquina&&r.fotosMaquina[0])?`<img class="th" ${imgAttr(r.fotosMaquina[0])} alt="">`:`<div class="th th-os">🧾</div>`}
-    <div class="meta"><b><span class="tag-os rec">Recibo ${pad4(r.numero)}</span> ${dataBR(r.data)}</b><span>${esc(r.recebedor||'—')} · ${esc(r.forma||'')}</span><span>${esc(r.referente||'—')}</span></div>
+    <div class="meta"><b>${seloPrivado(r)}<span class="tag-os rec">Recibo ${pad4(r.numero)}</span> ${dataBR(r.data)}</b><span>${esc(r.recebedor||'—')} · ${esc(r.forma||'')}</span><span>${esc(r.referente||'—')}</span></div>
     <div class="cost">${brl(r.valor)}</div></button>`;
   const th = (r.fotosMaquina&&r.fotosMaquina[0]) || r.fotoMedidor;
   const os = r.tipo==='os';
@@ -782,7 +822,7 @@ function itemRev(m,r){
   const linha2 = os ? `${esc(r.mecanico||'—')} · ${statusOS(r)}${nok?` · ${nok} não OK`:''}` : compra ? esc(r.fornecedor||r.mecanico||'—') : esc(r.mecanico||'Sem mecânico');
   const linha3 = os ? esc(r.servicoSolicitado||(r.pecas||[]).map(p=>p.desc).filter(Boolean).join(', ')||'—') : esc((r.trocado||'').split('\n').filter(Boolean).join(', ')||'—');
   return `<button class="item" data-id="${esc(r.id)}">${th?`<img class="th" ${imgAttr(th)} alt="">`:`<div class="th ${os?'th-os':''}">${os?'OS':''}</div>`}
-    <div class="meta"><b>${os?`<span class="tag-os">OS ${pad4(r.numero)}</span> `:compra?`<span class="tag-os rec">Compra</span> `:''}${dataBR(r.data)}${compra&&r.leitura==null?'':' · '+(r.leitura!=null?num(r.leitura)+' '+unidade(m):'—')}</b>
+    <div class="meta"><b>${seloPrivado(r)}${os?`<span class="tag-os">OS ${pad4(r.numero)}</span> `:compra?`<span class="tag-os rec">Compra</span> `:''}${dataBR(r.data)}${compra&&r.leitura==null?'':' · '+(r.leitura!=null?num(r.leitura)+' '+unidade(m):'—')}</b>
     <span>${linha2}</span><span>${linha3}</span></div>
     <div class="cost">${brlVis(r.custo)}</div></button>`;
 }
@@ -1214,6 +1254,7 @@ function formRevisao(m, r){
       <label class="f"><span>O que foi trocado / serviços <em>(um por linha)</em></span><textarea class="in" name="trocado" rows="4" placeholder="Ex.: Óleo do motor&#10;Filtro de óleo">${esc(r.trocado||'')}</textarea>
         <div class="chips">${PECAS.map(p=>`<button type="button" class="chip" data-p="${esc(p)}">＋ ${esc(p)}</button>`).join('')}</div></label>
       <label class="f"><span>Observações</span><textarea class="in" name="obs" rows="3" placeholder="Algo a mais? Próxima revisão, defeitos…">${esc(r.observacoes||'')}</textarea></label>
+      ${privadoCampoHTML(r)}
       <button class="btn pri" type="submit">💾 Salvar revisão</button>
     </form>`);
   const pMed = photoPicker($('#pMed',body),{multi:false, initial:r.fotoMedidor?[r.fotoMedidor]:[], label:'Câmera'});
@@ -1229,12 +1270,13 @@ function formRevisao(m, r){
       fotoMedidor:pMed.get()[0]||null, fotosMaquina:pMaq.get(), mecanico:f.mecanico.value.trim(), custo:f.custo?parseValor(f.custo.value):null,
       natureza:f.natureza.value, fornecedor:f.fornecedor.value.trim(),
       trocado:f.trocado.value.trim(), observacoes:f.obs.value.trim(), criadoEm:r.criadoEm||Date.now(), atualizadoEm:Date.now() };
+    privadoLer(f,obj);
     if(ed && pagAssinado(r) && ((Number(obj.custo)||0)!==(Number(r.custo)||0) || ['data','leitura','mecanico','fornecedor','natureza','trocado','observacoes'].some(k=>String(obj[k]??'')!==String(r[k]??'')))){
       if(!confirm('Este lançamento tem a sua assinatura digital. Ao salvar a alteração nos dados ela sai, e é preciso assinar de novo. Continuar?')) return;
       for(const k of ASS_PAG_CAMPOS) delete obj[k];
     }
     let nDoc=0;
-    try{ await saveRecord('revisoes',obj); nDoc=await anexarAoRegistro(m,obj,f); }catch(err){ alert('Erro ao salvar: '+err); return; }
+    try{ const depois=await trocaPrivado(m,obj,ehPrivado(r)); await saveRecord('revisoes',obj); if(depois) await depois(); nDoc=await anexarAoRegistro(m,obj,f); }catch(err){ alert('Erro ao salvar: '+err); return; }
     fechar(); toast((ed?'Revisão atualizada ✔':'Revisão salva ✔')+(nDoc?` · ${nDoc} documento${nDoc>1?'s':''} anexado${nDoc>1?'s':''}`:'')); await refresh();
   };
 }
@@ -1262,6 +1304,7 @@ async function detalhe(m,r){
   const podeAssinar=souAdmin() && !pagAssinado(r) && !!(window.Cloud&&Cloud.isEnabled&&Cloud.isEnabled());
   const fotos=[...(r.fotoMedidor?[{b:r.fotoMedidor,c:medidorNome(m)}]:[]), ...(r.fotosMaquina||[]).map((b,i)=>({b,c:'Máquina '+(i+1)}))];
   const body=abrir(`${m.nome} — ${dataBR(r.data)}`, `
+    ${avisoPrivadoHTML(r)}
     ${fotos.length?`<div class="gallery">${fotos.map(f=>`<figure><img ${imgAttr(f.b)} alt="${esc(f.c)}"><figcaption>${esc(f.c)}</figcaption></figure>`).join('')}</div>`:''}
     <dl class="kv">
       <div><dt>Data</dt><dd>${dataBR(r.data)}</dd></div>
@@ -1391,6 +1434,7 @@ async function formOS(m, r){
       <div class="sigwrap" id="sigMec"></div>
       <label class="f mt8"><span>Responsável / cliente</span><input class="in" name="responsavel" placeholder="Nome de quem recebe o equipamento" value="${esc(r.responsavel||'')}"></label>
       <div class="sigwrap" id="sigResp"></div>
+      ${privadoCampoHTML(r)}
       <br><button class="btn pri" type="submit">💾 Salvar OS</button>
     </form>`);
   fillMecanicos($('#dlMec2',body));
@@ -1462,7 +1506,8 @@ async function formOS(m, r){
       assinaturaMec: carimboFica ? r.assinaturaMec : await sMec.get(), assinaturaResp:await sResp.get(),
       criadoEm:r.criadoEm||Date.now(), atualizadoEm:Date.now()};
     if(temCarimboMec && !carimboFica) for(const k of ['assinaturaMecTipo','assinaturaMecCodigo','assinaturaMecEm','assinaturaMecPor']) delete obj[k];
-    try{ await saveRecord('revisoes',obj); if(!ed){ await put('meta',{k:'osSeq',v:numero}); if(window.Cloud) await Cloud.enqueue('meta','osSeq','put',Date.now()); } await anexarAoRegistro(m,obj,f); }catch(err){ alert('Erro ao salvar: '+err); return; }
+    privadoLer(f,obj);
+    try{ const depois=await trocaPrivado(m,obj,ehPrivado(r)); await saveRecord('revisoes',obj); if(depois) await depois(); if(!ed){ await put('meta',{k:'osSeq',v:numero}); if(window.Cloud) await Cloud.enqueue('meta','osSeq','put',Date.now()); } await anexarAoRegistro(m,obj,f); }catch(err){ alert('Erro ao salvar: '+err); return; }
     toast(ed?`OS ${pad4(numero)} atualizada ✔`:(souAdmin()?`OS ${pad4(numero)} salva ✔`:`OS ${pad4(numero)} enviada para aprovação ✔`),3500);
     await refresh(); detalheOS(m,obj);
   };
@@ -1474,6 +1519,7 @@ function detalheOS(m,r){
   const c={ok:0,nok:0,na:0}; (r.checklist||[]).forEach(x=>{ if(c[x.st]!=null) c[x.st]++; });
   const noks=(r.checklist||[]).filter(x=>x.st==='nok');
   const body=abrir(`OS ${pad4(r.numero)} — ${m.nome}`, `
+    ${avisoPrivadoHTML(r)}
     <div class="os-status ${r.aprovadoEm?'ok':'prox'}">${r.aprovadoEm?`✔ Finalizada — aprovada em ${dtBR(r.aprovadoEm)}`:'⏳ Aguardando aprovação do administrador'}</div>
     <dl class="kv">
       <div><dt>Entrada</dt><dd>${dtBR(r.entrada)}</dd></div>
@@ -1893,7 +1939,7 @@ async function pdfOS(m,r){
 const DOC_ORDEM=['Nota fiscal / cupom','Comprovante de pagamento','Recibo','Orçamento / laudo'];
 function docsDoRegistro(m, r){
   const ord=(a)=>{ const i=DOC_ORDEM.indexOf(a.categoria); return i<0?DOC_ORDEM.length:i; };
-  return (m.arquivos||[]).filter(a=>a && a.ref && a.revisaoId===r.id && !/pdf/i.test(a.tipo||'') && (souAdmin() || !CAT_FIN.includes(a.categoria)))
+  return [...(m.arquivos||[]).filter(a=>a && a.revisaoId===r.id), ...(Array.isArray(r.arquivos)?r.arquivos:[])].filter(a=>a && a.ref && !/pdf/i.test(a.tipo||'') && (souAdmin() || !CAT_FIN.includes(a.categoria)))
     .sort((a,b)=>ord(a)-ord(b) || (a.criadoEm||0)-(b.criadoEm||0)).slice(0,3);
 }
 async function montarPDFRegistro(m, r, opts){
@@ -2757,7 +2803,7 @@ async function exportar(){
   toast('Gerando backup…');
   const maqs=await getAll('maquinas'), revs=await getAll('revisoes');
   const enc=async b=>{ const r=await resolveBlob(b); return (r && typeof r!=='string') ? await blobToDataURL(r) : r; };
-  const encR=async r=>{ const o={...r, fotosMaquina:await Promise.all((r.fotosMaquina||[]).map(enc))}; for(const k of BLOB_FIELDS) o[k]=await enc(r[k]); return o; };
+  const encR=async r=>{ const o={...r, fotosMaquina:await Promise.all((r.fotosMaquina||[]).map(enc))}; for(const k of BLOB_FIELDS) o[k]=await enc(r[k]); if(Array.isArray(r.arquivos)) o.arquivos=await Promise.all(r.arquivos.map(async a=>a?{...a, ref:await enc(a.ref)}:a)); return o; };
   const data={app:'controle-frota', versao:2, exportadoEm:new Date().toISOString(), osSeq:(await getOne('meta','osSeq'))?.v||0,
     maquinas: await Promise.all(maqs.map(async m=>({...m, foto:await enc(m.foto), docs:await Promise.all((m.docs||[]).map(async d=>d.anexo?{...d, anexo:await enc(d.anexo)}:d)), arquivos:await Promise.all((m.arquivos||[]).map(async a=>({...a, ref:await enc(a.ref)})))}))),
     revisoes: await Promise.all(revs.map(encR))};
@@ -2781,7 +2827,7 @@ async function importar(file){
   const dec=async v=> (typeof v==='string' && v.startsWith('data:')) ? await dataURLToBlob(v) : v;
   for(const m of data.maquinas||[]) await saveRecord('maquinas',{...m, foto:await dec(m.foto), docs:await Promise.all((m.docs||[]).map(async d=>d.anexo?{...d, anexo:await dec(d.anexo)}:d)), arquivos:await Promise.all((m.arquivos||[]).map(async a=>({...a, ref:await dec(a.ref)})))});
   let maxOS=(await getOne('meta','osSeq'))?.v||0;
-  for(const r of data.revisoes||[]){ const o={...r, fotosMaquina:await Promise.all((r.fotosMaquina||[]).map(dec))}; for(const k of BLOB_FIELDS) o[k]=await dec(r[k]); await saveRecord('revisoes',o); if(o.tipo==='os') maxOS=Math.max(maxOS,o.numero||0); }
+  for(const r of data.revisoes||[]){ const o={...r, fotosMaquina:await Promise.all((r.fotosMaquina||[]).map(dec))}; for(const k of BLOB_FIELDS) o[k]=await dec(r[k]); if(Array.isArray(r.arquivos)) o.arquivos=await Promise.all(r.arquivos.map(async a=>a?{...a, ref:await dec(a.ref)}:a)); await saveRecord('revisoes',o); if(o.tipo==='os') maxOS=Math.max(maxOS,o.numero||0); }
   await put('meta',{k:'osSeq',v:Math.max(maxOS,data.osSeq||0)});
   await put('meta',{k:'seeded',v:true});
   await migrar();
