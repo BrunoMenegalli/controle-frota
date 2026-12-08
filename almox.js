@@ -288,9 +288,10 @@ function detalheMov(r){
 
 /* ---------- etiquetas (Zebra ZD220 · rolo de 100 × 150 mm · 203 dpi) ----------
  * Cada etiqueta é desenhada uma vez só, por funções que recebem um "doc" com as chamadas do jsPDF, numa área de 100 × 150 mm.
- * O mesmo desenho sai de dois jeitos:
- *  - PDF: página de 4 × 6 pol (o papel 4.00x6.00" que o driver da Zebra oferece), com o desenho centralizado;
- *  - direto por USB (Chrome/Edge no computador): o desenho vira uma imagem de 800 × 1200 pontos e segue em ZPL, sem janela de impressão. */
+ * O mesmo desenho sai de três jeitos:
+ *  - PDF: página de 4 × 6 pol (o papel 4.00x6.00" que o driver da Zebra oferece no Mac), com o desenho centralizado;
+ *  - direto por USB (Chrome/Edge no Mac ou no Android): o desenho vira uma imagem de 800 × 1200 pontos e segue em ZPL, sem janela de impressão;
+ *  - no Windows: PDF do tamanho exato da etiqueta (100 × 150 mm), aberto direto na janela de impressão (driver ZDesigner com papel 100 × 150 mm). */
 const C128 = ['212222','222122','222221','121223','121322','131222','122213','122312','132212','221213','221312','231212','112232','122132','122231','113222','123122','123221','223211','221132','221231','213212','223112','312131','311222','321122','321221','312212','322112','322211','212123','212321','232121','111323','131123','131321','112313','132113','132311','211313','231113','231311','112133','112331','132131','113123','113321','133121','313121','211331','231131','213113','213311','213131','311123','311321','331121','312113','312311','332111','314111','221411','431111','111224','111422','121124','121421','141122','141221','112214','112412','122114','122411','142112','142211','241211','221114','413111','241112','134111','111242','121142','121241','114212','124112','124211','411212','421112','421211','212141','214121','412121','111143','111341','131141','114113','114311','411113','411311','113141','114131','311141','411131','211412','211214','211232','2331112'];
 /* Code 128 conjunto B: devolve a sequência de larguras (barra, espaço, …) em módulos */
 function code128(txt){
@@ -429,12 +430,16 @@ function paginasRotulos(lista, div){
 const paginasItens = (lista)=>lista.map(({it,qtd})=>({copias:qtd||1, desenha:(doc)=>rotuloItemPDF(doc,it)}));
 
 const PDF_W=101.6, PDF_H=152.4;   // 4 × 6 pol
-async function pdfDePaginas(pags){
-  const jsPDF=await ensurePDF(), doc=new jsPDF({unit:'mm', format:[PDF_W,PDF_H], orientation:'portrait', compress:true});
-  const k=72/25.4, dx=((PDF_W-100)/2*k).toFixed(3), dy=(-(PDF_H-150)/2*k).toFixed(3); let first=true;
+/* exato: página do tamanho da etiqueta (100 × 150 mm), com o ajuste fino deste aparelho; é a que vai para a janela de impressão no Windows */
+async function pdfDePaginas(pags, exato){
+  const W=exato?100:PDF_W, H=exato?150:PDF_H, aj=exato?etqAjuste():null;
+  const jsPDF=await ensurePDF(), doc=new jsPDF({unit:'mm', format:[W,H], orientation:'portrait', compress:true});
+  const k=72/25.4, tx=(W-100)/2+(aj?aj.dx:0), ty=(H-150)/2+(aj?aj.dy:0); let first=true;   // desenho de 100 × 150 mm no centro da página
   for(const p of pags) for(let c=0;c<(p.copias||1);c++){
-    if(!first) doc.addPage([PDF_W,PDF_H],'portrait'); first=false;
-    doc.internal.write('q'); doc.internal.write(`1 0 0 1 ${dx} ${dy} cm`);   // desenho de 100 × 150 mm no centro da página
+    if(!first) doc.addPage([W,H],'portrait'); first=false;
+    doc.internal.write('q');
+    if(aj && aj.girar) doc.internal.write(`-1 0 0 -1 ${(W*k).toFixed(3)} ${(H*k).toFixed(3)} cm`);
+    if(tx||ty) doc.internal.write(`1 0 0 1 ${(tx*k).toFixed(3)} ${(-ty*k).toFixed(3)} cm`);
     p.desenha(doc);
     doc.internal.write('Q');
   }
@@ -497,9 +502,28 @@ const numAj = (v)=>{ const n=parseFloat(String(v??'').replace(',','.')); return 
 const etqAjuste = ()=>{ try{ const a=JSON.parse(localStorage.getItem('bm.etq.aj')||'{}'); return {dx:numAj(a.dx), dy:numAj(a.dy), girar:!!a.girar}; }catch(_){ return {dx:0,dy:0,girar:false}; } };
 function zplDePaginas(pags){ const aj=etqAjuste(); let z=''; for(const p of pags){ const d=docTela(8,100,150,aj); p.desenha(d); z+=zplDaTela(d.canvas, p.copias); } return z; }
 
-/* impressão direta: o navegador fala com a Zebra pelo cabo USB (WebUSB). Na primeira vez ele pergunta qual aparelho usar. */
+/* impressão direta: o navegador fala com a Zebra pelo cabo USB (WebUSB). Na primeira vez ele pergunta qual aparelho usar.
+ * No Windows não dá: o driver da Zebra (ZDesigner) fica com a porta USB e o navegador recebe "Access denied".
+ * Lá a impressão direta abre a janela de impressão do navegador já com a etiqueta, num PDF do tamanho exato dela. */
 const ZEBRA_USB = 0x0A5F;
-const temUSB = ()=> !!(navigator.usb && window.isSecureContext);
+const ehWindows = ()=> /^win/i.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '');
+const temUSB = ()=> !!(navigator.usb && window.isSecureContext) && !ehWindows();
+const etqDireta = ()=> temUSB() || ehWindows();
+/* janela de impressão do navegador com o PDF, sem abrir outra aba (o quadro fica escondido até a próxima impressão) */
+let _etqQuadro=null;
+function imprimirPDF(blob){
+  return new Promise((ok, erro)=>{
+    if(_etqQuadro){ try{ URL.revokeObjectURL(_etqQuadro.src); }catch(_){} _etqQuadro.remove(); }
+    const url=URL.createObjectURL(blob), f=_etqQuadro=document.createElement('iframe');
+    f.setAttribute('aria-hidden','true'); f.tabIndex=-1; f.title='Etiquetas para imprimir';
+    f.style.cssText='position:fixed;left:-10000px;top:0;width:400px;height:600px;border:0';
+    let foi=false;
+    const vai=()=>{ if(foi) return; foi=true;
+      setTimeout(()=>{ try{ f.contentWindow.focus(); f.contentWindow.print(); ok(); }catch(e){ erro(e); } }, 500); };
+    f.onload=vai; setTimeout(vai, 8000);
+    f.src=url; document.body.appendChild(f);
+  });
+}
 async function zebraAchar(){   // tem de ser chamada logo depois de um clique
   const ja=(await navigator.usb.getDevices()).find(d=>d.vendorId===ZEBRA_USB);
   return ja || await navigator.usb.requestDevice({filters:[{vendorId:ZEBRA_USB}]});
@@ -525,6 +549,7 @@ async function zebraEnviar(dev, texto){
 /* Chamar no começo do clique: no modo USB já deixa a Zebra escolhida (ou avisa e devolve null) */
 async function etqSaida(saida){
   if(saida!=='usb') return {saida:'pdf'};
+  if(ehWindows()) return {saida:'janela'};
   try{ return {saida:'usb', dev:await zebraAchar()}; }
   catch(e){ toast(e && e.name==='NotFoundError' ? 'Nenhuma impressora escolhida' : 'Não consegui acessar a Zebra: '+(e.message||e), 5000); return null; }
 }
@@ -538,21 +563,29 @@ async function entregaPaginas(pags, via, resumo){
       <p class="note">Confira se ela está ligada, com a luz verde, e com o cabo USB neste computador. Se continuar, volte e use o botão <b>Gerar PDF</b>.</p>`); return false; }
     toast(`🖨️ ${n} etiqueta${n>1?'s':''} enviada${n>1?'s':''} para a Zebra`,4000); return true;
   }
+  if(via.saida==='janela'){
+    toast('Abrindo a janela de impressão…',4000);
+    try{ await imprimirPDF(await pdfDePaginas(pags, true)); }
+    catch(e){ toast('Não abriu a janela de impressão: '+(e.message||e)+'. Use o botão Gerar PDF.',6000); return false; }
+    return true;
+  }
   toast('Gerando etiquetas…',4000);
-  let blob; try{ blob=await pdfDePaginas(pags); }catch(e){ toast('Não foi possível gerar: '+(e.message||e),5000); return false; }
+  let blob; try{ blob=await pdfDePaginas(pags, ehWindows()); }catch(e){ toast('Não foi possível gerar: '+(e.message||e),5000); return false; }
   const nome=`etiquetas-${hoje()}.pdf`, url=URL.createObjectURL(blob), file=new File([blob],nome,{type:'application/pdf'});
   const b2=abrir('Etiquetas prontas', `<div class="block pdf-ok">${resumo || `<b>🏷️ ${n} etiqueta${n>1?'s':''}</b><br><small>100 × 150 mm · uma por página</small>`}</div>
     <div class="stack"><a class="btn pri" href="${url}" target="_blank" rel="noopener">🖨️ Abrir para imprimir</a>
     <a class="btn dark" href="${url}" download="${nome}">⬇️ Baixar PDF</a><button class="btn ghost" id="eSh">📤 Compartilhar</button></div>
-    <p class="note">No Mac: impressora <b>Zebra ZD220</b>, papel <b>4.00x6.00"</b> (102 × 152 mm) e escala <b>100%</b>.<br>No Windows: <b>ZDesigner ZD220</b>, etiqueta de 100 × 150 mm, sem "ajustar à página".</p>`);
+    <p class="note">${ehWindows() ? 'Impressora <b>ZDesigner ZD220</b>, papel <b>100 × 150 mm</b> e escala <b>Padrão</b> (100%).' : 'No Mac: impressora <b>Zebra ZD220</b>, papel <b>4.00x6.00"</b> (102 × 152 mm) e escala <b>100%</b>.'}</p>`);
   if(!(navigator.canShare&&navigator.canShare({files:[file]}))) $('#eSh',b2).hidden=true;
   $('#eSh',b2).onclick=async()=>{ try{ await navigator.share({files:[file], title:'Etiquetas'}); }catch(_){} };
   return true;
 }
-const etqBotoes = ()=> temUSB()
-  ? `<button class="btn pri" type="button" data-usb>🖨️ Imprimir na Zebra (USB)</button><button class="btn dark" type="submit">📄 Gerar PDF</button>`
+const etqBotoes = ()=> etqDireta()
+  ? `<button class="btn pri" type="button" data-usb>🖨️ Imprimir na Zebra${temUSB()?' (USB)':''}</button><button class="btn dark" type="submit">📄 Gerar PDF</button>`
   : `<button class="btn pri" type="submit">📄 Gerar PDF para imprimir</button>`;
-const etqNota = ()=> temUSB()
+const etqNota = ()=> ehWindows()
+  ? 'O botão <b>Imprimir na Zebra</b> abre a janela de impressão já com a etiqueta no tamanho certo (100 × 150 mm). Na primeira vez escolha a impressora <b>ZDesigner ZD220</b>; o Chrome lembra. Se a janela não abrir, use <b>Gerar PDF</b>.'
+  : temUSB()
   ? 'O botão <b>Imprimir na Zebra</b> manda a etiqueta direto pelo cabo USB, sem janela de impressão. Na primeira vez o navegador pergunta qual impressora usar.'
   : 'Neste aparelho a etiqueta sai em PDF. No computador com a Zebra, pelo Chrome, aparece o botão de imprimir direto.';
 
@@ -600,12 +633,12 @@ function formEtiquetaAlinhamento(){
   const a=etqAjuste();
   const body=abrir('📐 Etiqueta de alinhamento', `<form id="fEtqA" class="stack" autocomplete="off">
     <p class="note">Imprime uma etiqueta com <b>réguas em milímetros</b> nas quatro bordas. O zero de cada régua deve cair na borda da etiqueta.</p>
-    ${temUSB()?`<div class="grid2">
+    ${etqDireta()?`<div class="grid2">
       <label class="f"><span>Deslocar para a direita (mm)</span><input class="in" name="dx" inputmode="decimal" value="${String(a.dx).replace('.',',')}"></label>
       <label class="f"><span>Deslocar para baixo (mm)</span><input class="in" name="dy" inputmode="decimal" value="${String(a.dy).replace('.',',')}"></label>
     </div>
     <label class="chk"><input type="checkbox" name="girar" ${a.girar?'checked':''}> Girar 180° (sai da impressora com o outro lado primeiro)</label>
-    <p class="note">Esses ajustes valem para a <b>impressão direta por USB</b> neste computador e ficam guardados. Use número negativo para deslocar para a esquerda ou para cima.</p>`:''}
+    <p class="note">Esses ajustes valem para o botão <b>Imprimir na Zebra</b> neste computador e ficam guardados. Use número negativo para deslocar para a esquerda ou para cima.</p>`:''}
     ${etqBotoes()}</form>`);
   const f=$('#fEtqA',body);
   const gera=async(saida)=>{

@@ -54,6 +54,13 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 - **Assistente:** lança e corrige equipamentos, documentos, revisões, OS, recibos, compras e saídas. Não vê custos, não finaliza OS, não altera OS finalizada e não exclui nada.
 - Regras no banco em `supabase/papel-assistente.sql` (já aplicado). Em **Gerenciar acessos** dá para liberar como Membro ou Assistente.
 
+## v3.17.0 — Zebra no Windows
+- No Windows, o botão **🖨️ Imprimir na Zebra** abre a janela de impressão do navegador já com a etiqueta, num PDF do tamanho exato dela (100 × 150 mm). Na primeira vez escolha a impressora **ZDesigner ZD220**; o Chrome lembra a escolha.
+- O botão por USB não aparece mais no Windows: lá o driver da Zebra fica com a porta USB e o navegador recebia "Access denied". No Mac e no Android a impressão direta por USB continua igual.
+- No driver da Zebra no Windows, o papel padrão tem de ser **100 × 150 mm, retrato** (*Preferências de impressão*).
+- O ajuste fino da etiqueta de alinhamento (deslocar e girar 180°) também vale no Windows e fica guardado em cada computador.
+- No Windows, o **📄 Gerar PDF** das etiquetas também sai no tamanho exato da etiqueta.
+
 ## v3.16.0 — Lançamento privado
 - O administrador pode marcar uma revisão, uma compra ou uma OS como **🔒 Lançamento privado** (caixa no fim do formulário). A partir daí só ele vê o lançamento, o valor e os arquivos dele. No histórico o lançamento aparece com o selo **🔒 Privado**.
 - **A regra vale no banco, não só na tela** (`supabase/lancamento-privado.sql`, já aplicado no projeto): para os outros logins o lançamento não existe. O custo dele sai dos valores que o assistente recebe e do "Total gasto" que ele vê.
