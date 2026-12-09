@@ -248,3 +248,9 @@ O equipamento padrão passa a se chamar **Prancha Pastre** (marca que consta no 
 - Cada membro/assistente tem **🔑 Nova senha provisória** (a antiga deixa de valer). Senha de administrador não se troca por aqui.
 - No primeiro acesso com senha provisória o app obriga a pessoa a criar a própria senha.
 - Bloquear / Desbloquear continuam iguais.
+
+## v3.18.0 — Certificado do tacógrafo
+- No item **Tacógrafo (aferição)** dos caminhões, o botão **🔎 Consultar no Inmetro** abre a consulta pública do certificado do cronotacógrafo (só pela placa, sem login), com placa e Renavam para copiar, e já deixa o certificado novo pronto para anexar com a validade.
+- O certificado baixado desse site vem com final **.html**, mas é um PDF. Os campos de arquivo do app passam a aceitar esse arquivo: o tipo é conferido pelo conteúdo e ele fica salvo como **.pdf**. Se for mesmo uma página da internet, o app avisa.
+- O nome do anexo também é corrigido ao abrir, compartilhar ou baixar: arquivo que é PDF sai com final .pdf.
+- O certificado salvo pelo botão recebe o nome padrão "Tacógrafo INMETRO até DD-MM-AAAA - <equipamento> <placa>.pdf".

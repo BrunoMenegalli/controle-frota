@@ -1,6 +1,6 @@
 'use strict';
 /* BM Sistemas — Controle de Frota — PWA offline. Dados ficam no aparelho (IndexedDB). */
-const APP_VERSION = '3.17.0';
+const APP_VERSION = '3.18.0';
 const MAX_PX = 1280, JPEG_Q = 0.8;
 
 /* Categorias: definem campos (série x chassi/placa), itens de vencimento e checklist da OS */
@@ -258,6 +258,20 @@ async function compress(file){
  * Por isso o conteúdo é lido na hora e guardado como dado em memória. Aqui também se conferem tamanho e tipo:
  * o servidor só aceita PDF, JPG, PNG e WebP; outras imagens (HEIC, por exemplo) viram JPG. */
 const TIPOS_ARQ=['application/pdf','image/jpeg','image/png','image/webp'];
+/* O que os campos de arquivo aceitam. Alguns sites do governo (o certificado do cronotacógrafo, por exemplo) entregam
+ * o PDF com final ".html": o campo aceita esse arquivo, o tipo é conferido pelo conteúdo e o nome volta para ".pdf". */
+const ACEITA_ARQ='application/pdf,image/*,.pdf,.html,.htm,text/html';
+const EXT_TIPO={'application/pdf':'pdf','image/jpeg':'jpg','image/png':'png','image/webp':'webp'};
+function nomeComExtensao(nome, tipo){
+  const ext=EXT_TIPO[tipo]; nome=String(nome||'arquivo').trim()||'arquivo'; if(!ext) return nome;
+  if(new RegExp('\\.'+(ext==='jpg'?'jpe?g':ext)+'$','i').test(nome)) return nome;
+  return nome.replace(/\.(html?|php|aspx?|jsp|bin|download|txt|pdf|jpe?g|png|webp|gif|heic|heif|tiff?)$/i,'')+'.'+ext;
+}
+function pdfPeloConteudo(buf){
+  const b=new Uint8Array(buf,0,Math.min(buf.byteLength,1024));
+  for(let i=0;i+5<=b.length;i++) if(b[i]===0x25&&b[i+1]===0x50&&b[i+2]===0x44&&b[i+3]===0x46&&b[i+4]===0x2D) return 'application/pdf';
+  return null;
+}
 function lerArquivo(fl, ms=20000){
   return new Promise(res=>{ const t=setTimeout(()=>res(null),ms), fim=v=>{ clearTimeout(t); res(v); };
     try{ (fl.arrayBuffer ? fl.arrayBuffer() : new Promise((ok,er)=>{ const fr=new FileReader(); fr.onload=()=>ok(fr.result); fr.onerror=()=>er(fr.error); fr.readAsArrayBuffer(fl); })).then(fim, ()=>fim(null)); }catch(_){ fim(null); } });
@@ -277,11 +291,12 @@ async function prepararArquivo(fl){
   if(fl.size>10*1024*1024) throw new Error(`"${nome}" passa de 10 MB.`);
   const buf=await lerArquivo(fl);
   if(!buf || !buf.byteLength || buf.byteLength!==fl.size) throw new Error(`Não consegui ler "${nome}" neste aparelho. Abra o arquivo no app Arquivos (se estiver no iCloud, espere baixar) e escolha de novo.`);
-  let tipo=(window.Cloud && Cloud.tipoPeloConteudo && Cloud.tipoPeloConteudo(buf)) || (TIPOS_ARQ.includes(fl.type)?fl.type:'');
+  let tipo=(window.Cloud && Cloud.tipoPeloConteudo && Cloud.tipoPeloConteudo(buf)) || pdfPeloConteudo(buf) || (TIPOS_ARQ.includes(fl.type)?fl.type:'');
   let blob=new Blob([buf],{type:tipo||fl.type||''});
   if(!tipo && /^image\//.test(fl.type||'')){ const j=await imagemParaJpeg(blob); if(j && j.size){ blob=j; tipo='image/jpeg'; nome=nome.replace(/\.[a-z0-9]+$/i,'')+'.jpg'; } }
+  if(!tipo && /\.html?$/i.test(nome)) throw new Error(`"${nome}" é uma página da internet, não um PDF. Abra o site de novo e baixe o documento em PDF.`);
   if(!tipo) throw new Error(`"${nome}" não é PDF nem foto. Use PDF, JPG ou PNG.`);
-  return {blob, tipo, nome};
+  return {blob, tipo, nome:nomeComExtensao(nome, tipo)};
 }
 /* Vários de uma vez: devolve os que deram certo e mostra, em um aviso só, os que não deram. */
 async function prepararArquivos(fls){
@@ -548,7 +563,7 @@ async function abrirArquivo(ref, nomeArq, tipoArq, titulo, base, onRemover){
   if(!blob || typeof blob==='string'){ toast('Não foi possível abrir o arquivo (sem internet ou sem permissão)'); return; }
   const tipo=tipoArq||blob.type||'application/pdf';
   const ext=tipo.includes('pdf')?'pdf':tipo.includes('png')?'png':'jpg';
-  const nome=(nomeArq&&/\.[a-z0-9]{2,4}$/i.test(nomeArq))?nomeArq:String(base||titulo||'arquivo').replace(/[^\w-]+/g,'-')+'.'+ext;
+  const nome=(nomeArq&&/\.[a-z0-9]{2,4}$/i.test(nomeArq))?nomeComExtensao(nomeArq,tipo):String(base||titulo||'arquivo').replace(/[^\w-]+/g,'-')+'.'+ext;
   const file=new File([blob],nome,{type:tipo}); const url=URL.createObjectURL(file);
   const body=abrir(titulo, `
     ${tipo.includes('pdf')?`<p class="note">📄 ${esc(nome)}</p>`:`<img src="${url}" alt="" style="width:100%;border-radius:8px">`}
@@ -574,39 +589,58 @@ async function copiarTexto(txt, ok){
   catch(e){ const t=document.createElement('textarea'); t.value=txt; t.setAttribute('readonly',''); t.style.position='fixed'; t.style.opacity='0'; document.body.appendChild(t); t.select(); try{ foi=document.execCommand('copy'); }catch(_){ } t.remove(); }
   toast(foi?ok:'Não deu para copiar');
 }
-function formCrlv(m, d){
+/* Janela "buscar no site oficial e atualizar no sistema", usada pelo CRLV e pelo certificado do tacógrafo.
+   cfg: titulo, passo1 (título da etapa 1), links [{href, txt, pri}], nota, rotArq, rotVence, rotObs, botao, ok, nomeArq(vence, arq) */
+function formDocOficial(m, d, cfg){
   const copia={placa:String(m.placa||'').trim(), renavam:String(m.renavam||'').trim()};
   const linha=(rot,k)=>copia[k]?`<div><dt>${rot}</dt><dd>${esc(copia[k])} <button type="button" class="lnk" data-cp="${k}">copiar</button></dd></div>`:'';
-  const body=abrir('Gerar / atualizar CRLV — '+m.nome, `
-    <h3 class="sec">1. Gerar o CRLV-e no portal da Senatran</h3>
+  const body=abrir(cfg.titulo+' — '+m.nome, `
+    <h3 class="sec">1. ${cfg.passo1}</h3>
     <dl class="kv">${linha('Placa','placa')}${linha('Renavam','renavam')}<div><dt>Proprietário</dt><dd>${esc(donoDe(m)||'—')}</dd></div></dl>
-    <div class="stack">
-      <a class="btn pri" href="${CRLV_LINKS.meus}" target="_blank" rel="noopener">🌐 Abrir Meus Veículos (Senatran)</a>
-      <a class="btn ghost" href="${CRLV_LINKS.baixar}" target="_blank" rel="noopener">⬇️ Baixar CRLV (Senatran)</a>
-    </div>
-    <p class="note">Entre com o <b>gov.br do proprietário</b>. No portal: <b>Veículos → Consultar Meus Veículos → o veículo → CRLV Digital (.pdf)</b>. O documento do ano só sai com licenciamento, IPVA e multas quitados. Veículo de empresa pede o certificado digital da empresa.</p>
+    <div class="stack">${cfg.links.map(l=>`<a class="btn ${l.pri?'pri':'ghost'}" href="${l.href}" target="_blank" rel="noopener">${l.txt}</a>`).join('')}</div>
+    <p class="note">${cfg.nota}</p>
     <h3 class="sec">2. Atualizar no sistema</h3>
-    <form id="fCrlv">
-      ${d.anexo?`<p class="note">Anexo atual: 📎 ${esc(d.anexoNome||'anexo')} <button type="button" class="lnk" id="crlvVer">abrir</button></p>`:''}
-      <label class="f"><span>CRLV novo <em>(PDF ou foto, até 10 MB)</em></span><input class="in" type="file" name="arq" accept="application/pdf,image/*" required></label>
-      <label class="f"><span>Vence em <em>(próximo licenciamento)</em></span><input class="in" type="date" name="vence" value="${esc(d.vence||'')}"></label>
-      <label class="f"><span>Observação <em>(exercício, nº, situação)</em></span><input class="in" name="obs" value="${esc(d.obs||'')}"></label>
-      <button class="btn pri" type="submit">💾 Salvar CRLV novo</button>
+    <form id="fDocOf">
+      ${d.anexo?`<p class="note">Anexo atual: 📎 ${esc(d.anexoNome||'anexo')} <button type="button" class="lnk" id="docOfVer">abrir</button></p>`:''}
+      <label class="f"><span>${cfg.rotArq} <em>(PDF ou foto, até 10 MB)</em></span><input class="in" type="file" name="arq" accept="${ACEITA_ARQ}" required></label>
+      <label class="f"><span>Vence em <em>(${cfg.rotVence})</em></span><input class="in" type="date" name="vence" value="${esc(d.vence||'')}"></label>
+      <label class="f"><span>Observação <em>(${cfg.rotObs})</em></span><input class="in" name="obs" value="${esc(d.obs||'')}"></label>
+      <button class="btn pri" type="submit">${cfg.botao}</button>
       <p class="note">O arquivo novo passa a ser o anexo deste item. Com a data preenchida, o status volta a ser automático.</p>
     </form>`);
   body.querySelectorAll('[data-cp]').forEach(b=>b.onclick=()=>copiarTexto(copia[b.dataset.cp], b.dataset.cp==='placa'?'Placa copiada ✔':'Renavam copiado ✔'));
-  const ver=$('#crlvVer',body); if(ver) ver.onclick=()=>abrirAnexo(m,d);
-  $('#fCrlv',body).onsubmit=async e=>{
+  const ver=$('#docOfVer',body); if(ver) ver.onclick=()=>abrirAnexo(m,d);
+  $('#fDocOf',body).onsubmit=async e=>{
     e.preventDefault(); const f=e.target; const fl=f.arq.files&&f.arq.files[0]; if(!fl) return;
     if(fl.size>10*1024*1024){ toast('Arquivo maior que 10 MB'); return; }
     let arq; try{ arq=await prepararArquivo(fl); }catch(err){ alert(err.message||String(err)); return; }
     const vence=f.vence.value, obs=f.obs.value.trim();
+    if(cfg.nomeArq){ const n=cfg.nomeArq(vence, arq); if(n) arq.nome=nomeComExtensao(n, arq.tipo); }
     if(!((await getOne('maquinas',m.id)||m).docs||[]).some(x=>x.id===d.id)){ toast('Item não encontrado. Feche e abra o equipamento de novo.'); return; }
     const env=(await comDocumentosEnviados({id:m.id, docs:[{id:d.id, anexo:arq.blob, anexoTipo:arq.tipo}]})).docs[0];   // com internet, já volta a referência do arquivo
     const atual=await getOne('maquinas',m.id)||m;
     const docs=(atual.docs||[]).map(x=>x.id===d.id ? {...x, anexo:env.anexo, anexoNome:arq.nome, anexoTipo:env.anexoTipo||arq.tipo, obs, ...(vence?{vence, override:''}:{})} : x);
-    await saveRecord('maquinas',{...atual, docs}); fechar(); toast('CRLV atualizado ✔'); await loadMaquinas(); await calcAlertas(); selecionar(m.id);
+    await saveRecord('maquinas',{...atual, docs}); fechar(); toast(cfg.ok); await loadMaquinas(); await calcAlertas(); selecionar(m.id);
   };
+}
+function formCrlv(m, d){
+  formDocOficial(m, d, {
+    titulo:'Gerar / atualizar CRLV', passo1:'Gerar o CRLV-e no portal da Senatran',
+    links:[{href:CRLV_LINKS.meus, txt:'🌐 Abrir Meus Veículos (Senatran)', pri:true},{href:CRLV_LINKS.baixar, txt:'⬇️ Baixar CRLV (Senatran)'}],
+    nota:'Entre com o <b>gov.br do proprietário</b>. No portal: <b>Veículos → Consultar Meus Veículos → o veículo → CRLV Digital (.pdf)</b>. O documento do ano só sai com licenciamento, IPVA e multas quitados. Veículo de empresa pede o certificado digital da empresa.',
+    rotArq:'CRLV novo', rotVence:'próximo licenciamento', rotObs:'exercício, nº, situação', botao:'💾 Salvar CRLV novo', ok:'CRLV atualizado ✔'});
+}
+/* Certificado de verificação do cronotacógrafo (Inmetro / RBMLQ): consulta pública só pela placa, sem login.
+   O site entrega o PDF com final ".html"; o campo aceita assim mesmo e o app salva como PDF. */
+const TACO_LINK='https://cronotacografo.rbmlq.gov.br/certificados/consultar';
+const ehTacografo=(d)=>/tac[oó]grafo/i.test((d&&d.nome)||'');
+function formTacografo(m, d){
+  formDocOficial(m, d, {
+    titulo:'Certificado do tacógrafo', passo1:'Baixar o certificado no site do Inmetro',
+    links:[{href:TACO_LINK, txt:'🔎 Consultar no Inmetro', pri:true}],
+    nota:'No site: escolha <b>Veículo emplacado</b>, digite a placa e toque em <b>Exibir</b>. Não precisa de login. O arquivo costuma baixar com final <b>.html</b>, mas é o PDF: escolha ele aqui mesmo que o app salva como PDF. A validade está no fim do certificado (<b>com validade até</b>).',
+    rotArq:'Certificado novo', rotVence:'validade do certificado', rotObs:'nº do certificado, posto, lacres', botao:'💾 Salvar certificado novo', ok:'Certificado do tacógrafo atualizado ✔',
+    nomeArq:(vence)=>vence?`Tacógrafo INMETRO até ${vence.split('-').reverse().join('-')} - ${[m.nome, m.placa].filter(Boolean).join(' ')}`:''});
 }
 const CAT_VENDA='Venda (proposta / contrato)';
 const CAT_ARQ=['Comprovante de pagamento','Nota fiscal / cupom','Recibo','Orçamento / laudo',CAT_VENDA,'Garantia / certificado','Documento do veículo','Outro'];
@@ -645,7 +679,7 @@ function docsCampoHTML(catPadrao){
   const catSel=catPadrao||'Nota fiscal / cupom';
   return `<div class="f"><label class="f" style="margin-bottom:6px"><span>Documentos <em>(PDF ou foto: nota, cupom, comprovante, garantia)</em></span></label>
     <div class="grid2"><select class="in" name="arqCat" aria-label="Tipo do documento">${CAT_ARQ.map(c=>`<option${c===catSel?' selected':''}>${esc(c)}</option>`).join('')}</select>
-    <input class="in" type="file" name="arqNovo" accept="application/pdf,image/*" multiple></div>
+    <input class="in" type="file" name="arqNovo" accept="${ACEITA_ARQ}" multiple></div>
     <p class="note">Até 10 MB cada. Fica guardado junto deste lançamento, em Documentos.</p></div>`;
 }
 function docsCampoOk(f){ const fls=(f&&f.arqNovo)?[...f.arqNovo.files]:[]; if(fls.some(x=>x.size>10*1024*1024)){ toast('Algum arquivo passa de 10 MB'); return false; } return true; }
@@ -695,7 +729,7 @@ function formArquivo(m, regs, preRev){
       <label class="f"><span>Descrição</span><input class="in" name="desc" placeholder="Ex.: PIX para-brisa — Globo Parabrisas"></label>
       <label class="f"><span>Data</span><input class="in" type="date" name="data" value="${hoje()}"></label>
       <label class="f"><span>Vincular a (opcional)</span><select class="in" name="rev"><option value="">— nenhum —</option>${oss.map(r=>`<option value="${esc(r.id)}"${preRev===r.id?' selected':''}>${ehPrivado(r)?'🔒 ':''}${r.tipo==='os'?'OS '+pad4(r.numero):r.tipo==='recibo'?'Recibo '+pad4(r.numero):r.tipo==='venda'?'Venda':'Revisão'} · ${dataBR(r.data)}</option>`).join('')}</select></label>
-      <label class="f"><span>Arquivo(s) — PDF ou foto, até 10 MB cada</span><input class="in" type="file" name="arq" accept="application/pdf,image/*" multiple required></label>
+      <label class="f"><span>Arquivo(s) — PDF ou foto, até 10 MB cada</span><input class="in" type="file" name="arq" accept="${ACEITA_ARQ}" multiple required></label>
       <button class="btn pri" type="submit">💾 Salvar arquivo</button>
       <p class="note">Fica guardado no equipamento para consulta e reimpressão. Comprovantes, notas, recibos, orçamentos e documentos de venda: só o administrador vê. Garantias, documentos e outros: o assistente também vê (sem alterar).</p>
     </form>`);
@@ -787,7 +821,7 @@ async function renderMaquina(m){
       </dl>
       </div></div><div class="eq-b"><div class="wrap">
       <h3 class="sec">${isFab(m)?'Manutenções programadas':'Documentos e vencimentos'}</h3>
-      <div class="docs">${docs.length?docs.map(({d,s})=>`<div class="doc ${s.st}"><div><b>${esc(d.nome)}</b><small>${esc(s.det)}</small>${obsDoc(d,s)}${d.anexo?`<button type="button" class="chip mt8" data-anexo="${esc(d.id)}">📎 ${esc(d.anexoNome||'Ver anexo')}</button> `:''}${veic&&podeLancar()&&ehCrlv(d)?`<button type="button" class="chip mt8" data-crlv="${esc(d.id)}">🔄 Gerar / atualizar CRLV</button>`:''}</div>${pill(s)}</div>`).join(''):`<div class="empty">Nenhum item. Toque em ✎ para adicionar.</div>`}</div>
+      <div class="docs">${docs.length?docs.map(({d,s})=>`<div class="doc ${s.st}"><div><b>${esc(d.nome)}</b><small>${esc(s.det)}</small>${obsDoc(d,s)}${d.anexo?`<button type="button" class="chip mt8" data-anexo="${esc(d.id)}">📎 ${esc(d.anexoNome||'Ver anexo')}</button> `:''}${veic&&podeLancar()&&ehCrlv(d)?`<button type="button" class="chip mt8" data-crlv="${esc(d.id)}">🔄 Gerar / atualizar CRLV</button>`:''}${veic&&podeLancar()&&ehTacografo(d)?`<button type="button" class="chip mt8" data-taco="${esc(d.id)}">🔎 Consultar no Inmetro</button>`:''}</div>${pill(s)}</div>`).join(''):`<div class="empty">Nenhum item. Toque em ✎ para adicionar.</div>`}</div>
       ${verArq?`<h3 class="sec">📁 Arquivos${souAdmin()?' e comprovantes <button class="lnk" id="bArqAdd">＋ adicionar</button>':''}</h3>
       <div class="list" id="arqs">${arqs.length?arqs.map((a,i)=>`<button class="item" data-arq="${i}"><div class="th th-os">${/pdf/.test(a.tipo||'')?'📄':'🖼️'}</div>
         <div class="meta"><b>${esc(a.titulo)}</b><span>${esc(a.cat)}${a.data?' · '+dataBR(a.data):''}${a.revisaoId&&a.src==='arq'?' · vinculado':''}${a.priv?' · 🔒 privado':''}</span></div></button>`).join(''):`<div class="empty">${souAdmin()?'Nenhum arquivo. Toque em <b>＋ adicionar</b> para guardar comprovantes, notas e recibos.':'Nenhum arquivo.'}</div>`}</div>`:''}
@@ -797,6 +831,7 @@ async function renderMaquina(m){
     </div></div></div>`;
   main.querySelectorAll('[data-anexo]').forEach(b=>b.onclick=()=>{ const d=(m.docs||[]).find(x=>x.id===b.dataset.anexo); if(d) abrirAnexo(m,d); });
   main.querySelectorAll('[data-crlv]').forEach(b=>b.onclick=()=>{ const d=(m.docs||[]).find(x=>x.id===b.dataset.crlv); if(d) formCrlv(m,d); });
+  main.querySelectorAll('[data-taco]').forEach(b=>b.onclick=()=>{ const d=(m.docs||[]).find(x=>x.id===b.dataset.taco); if(d) formTacografo(m,d); });
   if(verArq){
     if(souAdmin()) $('#bArqAdd').onclick=()=>formArquivo(m, regs);
     main.querySelectorAll('[data-arq]').forEach(b=>b.onclick=()=>{ const a=arqs[+b.dataset.arq]; if(!a) return;
@@ -2406,7 +2441,7 @@ function formMaquina(m, preset){
       <label><small>Próx. leitura</small><input class="in" data-k="prox" inputmode="decimal" placeholder="h / km" value="${esc(fmtNum(d.prox))}"></label>
       <label><small>Status</small><select class="in" data-k="override"><option value="">Automático</option><option value="ok" ${d.override==='ok'?'selected':''}>Em dia</option><option value="vencido" ${d.override==='vencido'?'selected':''}>Vencido</option><option value="na" ${d.override==='na'?'selected':''}>Não possui</option></select></label></div>
       <input class="in sm mt8" data-k="obs" placeholder="Observação (nº, órgão, situação…)" value="${esc(d.obs||'')}">
-      <div class="de-anexo mt8">${d.anexo?`<span class="chip">📎 ${esc(d.anexoNome||'anexo')}</span> <button type="button" class="chip" data-rmanexo>✕ tirar anexo</button>`:`<label class="chip">📎 Anexar PDF ou foto<input type="file" accept="application/pdf,image/*" data-anexoin hidden></label>`}</div></div>`).join('') || `<p class="note">Nenhum item.</p>`;
+      <div class="de-anexo mt8">${d.anexo?`<span class="chip">📎 ${esc(d.anexoNome||'anexo')}</span> <button type="button" class="chip" data-rmanexo>✕ tirar anexo</button>`:`<label class="chip">📎 Anexar PDF ou foto<input type="file" accept="${ACEITA_ARQ}" data-anexoin hidden></label>`}</div></div>`).join('') || `<p class="note">Nenhum item.</p>`;
     const faltam=nomesPadrao({categoria:f.categoria.value, nome:f.nome.value, tipo:f.tipo.value}).filter(n=>!docs.some(d=>d.nome.trim().toLowerCase()===n.toLowerCase()));
     $('#docSug',body).innerHTML = faltam.length ? `<small class="sug-t">Itens padrão que faltam:</small>`+faltam.map(n=>`<button type="button" class="chip" data-sug="${esc(n)}">＋ ${esc(n)}</button>`).join('') : '';
     $('#docSug',body).querySelectorAll('[data-sug]').forEach(b=>b.onclick=()=>{ docs.push({id:uid(),nome:b.dataset.sug,vence:'',prox:null,override:'',obs:''}); renderDocs(); });
