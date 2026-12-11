@@ -10,6 +10,17 @@ const UNIDADES = ['un','pç','par','jg','cx','kit','L','kg','m','rolo','galão',
 const ALMOX_ID = '__almox';
 const isAlmox = (m)=> m && m.categoria==='almox';
 let almoxBusca = '';
+let almoxGrupo = '';
+/* Grupos do almoxarifado (ex.: Ferramentas). Item sem grupo fica em "Peças e materiais". */
+const GRUPO_PADRAO = 'Peças e materiais';
+const GRUPOS_BASE = [GRUPO_PADRAO, 'Ferramentas'];
+const grupoDe = (i)=> String((i&&i.grupo)||'').trim() || GRUPO_PADRAO;
+const iconeGrupo = (g)=> /ferrament/i.test(g||'') ? '🔧' : '📦';
+function gruposAlmox(){
+  const extras=[...new Set(itensAlmox().map(grupoDe))].filter(g=>!GRUPOS_BASE.includes(g)).sort((a,b)=>a.localeCompare(b,'pt-BR'));
+  return [...GRUPOS_BASE, ...extras];
+}
+const normGrupo = (g)=>{ g=String(g||'').trim(); if(!g) return ''; return gruposAlmox().find(x=>x.toLowerCase()===g.toLowerCase()) || g; };
 
 /* ---------- dados ---------- */
 const itensAlmox = ()=> maquinas.filter(isAlmox).sort((a,b)=>(a.codigo||'').localeCompare(b.codigo||'','pt-BR',{numeric:true}));
@@ -39,7 +50,15 @@ async function renderAlmox(){
   const sd=saldos(movs), itens=itensAlmox(), adm=podeLancar();
   const baixo=itens.filter(i=>i.minimo!=null && i.minimo!=='' && (sd[i.id]||0) < Number(i.minimo));
   const q=almoxBusca.trim().toLowerCase();
-  const vis=itens.filter(i=>!q || [i.codigo,i.nome,i.local,i.codigoFabricante,i.aplicacao].some(x=>(x||'').toLowerCase().includes(q)));
+  const grupos=gruposAlmox();
+  if(almoxGrupo && !grupos.includes(almoxGrupo)) almoxGrupo='';
+  const noGrupo=(i)=> !almoxGrupo || grupoDe(i)===almoxGrupo;
+  const baixoG=baixo.filter(noGrupo);
+  const vis=itens.filter(i=>noGrupo(i) && (!q || [i.codigo,i.nome,i.local,i.codigoFabricante,i.aplicacao,grupoDe(i)].some(x=>(x||'').toLowerCase().includes(q))));
+  const nGrupo=(g)=> itens.filter(i=>grupoDe(i)===g).length;
+  const chipG=(v,t)=>`<button type="button" class="chip" data-grupo="${esc(v)}" aria-pressed="${almoxGrupo===v}">${esc(t)}</button>`;
+  const secoes=(almoxGrupo?[almoxGrupo]:grupos).map(g=>({g, its:vis.filter(i=>grupoDe(i)===g)})).filter(s=>almoxGrupo || s.its.length);
+  const vazio=`<div class="empty">${!itens.length?'Nenhum item ainda. Lance uma compra ou cadastre um item.':q?'Nada encontrado.':`Nenhum item em ${esc(almoxGrupo)} ainda.${adm?' Toque em ＋ Novo item para cadastrar.':''}`}</div>`;
   const recentes=movs.sort((a,b)=>(b.data||'').localeCompare(a.data||'')||(b.criadoEm||0)-(a.criadoEm||0)).slice(0,15);
   const nomeEq=(id)=> id===ALMOX_ID?'Uso geral':(maquinas.find(m=>m.id===id)?.nome||'—');
   main.innerHTML=`<div class="wrap">
@@ -48,9 +67,10 @@ async function renderAlmox(){
     ${adm?`<div class="btn-row"><button class="btn pri" id="aCompra">🛒 Lançar compra</button><button class="btn dark" id="aSaida">📤 Registrar saída</button></div>
     <div class="btn-row mt8"><button class="btn ghost" id="aNovo">＋ Novo item</button><button class="btn ghost" id="aEtq">🏷️ Etiquetas</button></div>`:''}
     <input class="in mt8" id="aBusca" type="search" placeholder="🔍 Buscar ou ler código (QR / barras)" value="${esc(almoxBusca)}" autocomplete="off">
-    ${baixo.length&&!q?`<h3 class="sec">Abaixo do mínimo (${baixo.length})</h3><div class="list">${baixo.map(i=>linhaItem(i,sd)).join('')}</div>`:''}
-    <h3 class="sec">Itens (${vis.length})</h3>
-    <div class="list">${vis.map(i=>linhaItem(i,sd)).join('') || `<div class="empty">${itens.length?'Nada encontrado.':'Nenhum item ainda. Lance uma compra ou cadastre um item.'}</div>`}</div>
+    <div class="chips mt8" id="aGrupos">${chipG('',`Todos (${itens.length})`)}${grupos.map(g=>chipG(g,`${iconeGrupo(g)} ${g} (${nGrupo(g)})`)).join('')}</div>
+    ${baixoG.length&&!q?`<h3 class="sec">Abaixo do mínimo (${baixoG.length})</h3><div class="list">${baixoG.map(i=>linhaItem(i,sd)).join('')}</div>`:''}
+    ${secoes.length?secoes.map(s=>`<h3 class="sec">${iconeGrupo(s.g)} ${esc(s.g)} (${s.its.length})</h3><div class="list">${s.its.map(i=>linhaItem(i,sd)).join('')||vazio}</div>`).join('')
+      :`<h3 class="sec">Itens (0)</h3><div class="list">${vazio}</div>`}
     ${recentes.length?`<h3 class="sec">Últimas movimentações</h3><div class="list">${recentes.map(r=>`<button class="item mv" data-mv="${esc(r.id)}"><div class="th th-os">${r.tipo==='compra'?'🛒':'📤'}</div>
       <div class="meta"><b>${r.tipo==='compra'?'Compra':'Saída'} · ${dataBR(r.data)}</b><span>${esc(r.tipo==='compra'?(r.fornecedor||'—')+(r.nf?' · NF '+r.nf:''):nomeEq(r.maquinaId)+(r.retiradoPor?' · '+r.retiradoPor:''))}</span>
       <span>${esc((r.pecas||[]).map(l=>`${fmtQ(l.qtd)} ${l.desc}`).join(', '))}</span></div>${r.tipo==='compra'?`<div class="cost">${brlVis(r.custo)}</div>`:''}</button>`).join('')}</div>`:''}
@@ -59,13 +79,14 @@ async function renderAlmox(){
   b.oninput=()=>{ almoxBusca=b.value; };
   b.onkeydown=(e)=>{ if(e.key==='Enter'){ const it=itemPorCodigo(b.value); if(it){ almoxBusca=''; detalheItem(it); } else renderAlmox(); } };
   b.onsearch=()=>{ almoxBusca=b.value; renderAlmox(); };
+  main.querySelectorAll('[data-grupo]').forEach(x=>x.onclick=()=>{ almoxGrupo=x.dataset.grupo; renderAlmox(); });
   main.querySelectorAll('[data-item]').forEach(x=>x.onclick=()=>detalheItem(maquinas.find(m=>m.id===x.dataset.item)));
   main.querySelectorAll('[data-mv]').forEach(x=>x.onclick=async()=>detalheMov(await getOne('revisoes',x.dataset.mv)));
-  if(adm){ $('#aCompra').onclick=()=>formCompra(); $('#aSaida').onclick=()=>formSaida(); $('#aNovo').onclick=()=>formItem(); $('#aEtq').onclick=()=>formEtiquetas(); }
+  if(adm){ $('#aCompra').onclick=()=>formCompra(); $('#aSaida').onclick=()=>formSaida(); $('#aNovo').onclick=()=>formItem(null, almoxGrupo?{grupo:almoxGrupo}:null); $('#aEtq').onclick=()=>formEtiquetas(); }
 }
 function linhaItem(i,sd){
   const s=sd[i.id]||0, min=(i.minimo!=null&&i.minimo!=='')?Number(i.minimo):null, baixo=min!=null&&s<min;
-  return `<button class="item" data-item="${esc(i.id)}">${i.foto?`<img class="th" ${imgAttr(i.foto)} alt="">`:`<div class="th th-os">📦</div>`}
+  return `<button class="item" data-item="${esc(i.id)}">${i.foto?`<img class="th" ${imgAttr(i.foto)} alt="">`:`<div class="th th-os">${iconeGrupo(grupoDe(i))}</div>`}
     <div class="meta"><b><span class="tag-os">${esc(i.codigo)}</span> ${esc(i.nome)}</b><span>${esc([i.local, i.aplicacao].filter(Boolean).join(' · ')||'—')}</span>${min!=null?`<span>Mínimo: ${fmtQ(min)} ${esc(i.unidade||'')}</span>`:''}</div>
     <div class="cost ${baixo?'neg':''}">${fmtQ(s)} ${esc(i.unidade||'')}</div></button>`;
 }
@@ -81,6 +102,8 @@ function formItem(it, pre){
         <label class="f"><span>Unidade</span><input class="in" name="unidade" list="dlUn" value="${esc(it.unidade||'un')}"><datalist id="dlUn">${UNIDADES.map(u=>`<option value="${u}">`).join('')}</datalist></label>
       </div>
       <label class="f"><span>Descrição do item</span><input class="in" name="nome" required placeholder="Ex.: Filtro de óleo Atron 2729" value="${esc(it.nome||'')}"></label>
+      <label class="f"><span>Grupo</span><input class="in" name="grupo" list="dlGrupo" placeholder="${esc(GRUPO_PADRAO)}" value="${esc(it.grupo||'')}"><datalist id="dlGrupo">${gruposAlmox().map(g=>`<option value="${esc(g)}">`).join('')}</datalist></label>
+      <div class="chips" id="itGrp">${gruposAlmox().map(g=>`<button type="button" class="chip" data-g="${esc(g)}" aria-pressed="${grupoDe(it)===g}">${iconeGrupo(g)} ${esc(g)}</button>`).join('')}</div>
       <div class="grid2">
         <label class="f"><span>Local / prateleira</span><input class="in" name="local" placeholder="Ex.: P2-A3" value="${esc(it.local||'')}"></label>
         <label class="f"><span>Estoque mínimo</span><input class="in" name="minimo" inputmode="decimal" placeholder="opcional" value="${it.minimo!=null&&it.minimo!==''?esc(String(it.minimo).replace('.',',')):''}"></label>
@@ -93,12 +116,17 @@ function formItem(it, pre){
     </form>`);
   const f=$('#fIt',body);
   const pf=photoPicker($('#pIt',body),{multi:false, initial:it.foto?[it.foto]:[], label:'Câmera'});
+  const gCh=$('#itGrp',body);
+  const marcaG=()=>{ const v=grupoDe({grupo:f.grupo.value}).toLowerCase(); gCh.querySelectorAll('[data-g]').forEach(b=>b.setAttribute('aria-pressed', String(b.dataset.g.toLowerCase()===v))); };
+  gCh.querySelectorAll('[data-g]').forEach(b=>b.onclick=()=>{ f.grupo.value=b.dataset.g; marcaG(); });
+  f.grupo.oninput=marcaG;
   f.onsubmit=async(e)=>{
     e.preventDefault();
     const codigo=f.codigo.value.trim().toUpperCase();
     const dup=itensAlmox().find(x=>x.id!==it.id && (x.codigo||'').toUpperCase()===codigo);
     if(dup){ toast(`Código ${codigo} já usado em ${dup.nome}`); return; }
     const obj={...it, id:it.id||('it-'+uid()), categoria:'almox', medidor:'h', docs:[], codigo, nome:f.nome.value.trim(), unidade:f.unidade.value.trim()||'un',
+      grupo:normGrupo(f.grupo.value),
       local:f.local.value.trim(), minimo:f.minimo.value.trim()?parseBR(f.minimo.value):'', aplicacao:f.aplicacao.value.trim(), codigoFabricante:f.codigoFabricante.value.trim(),
       foto:pf.get()[0]||null, tipo:'Item do almoxarifado', ordem:it.ordem??9000};
     await saveRecord('maquinas',obj); await loadMaquinas(); fechar(); toast('Item salvo ✔');
@@ -122,6 +150,7 @@ async function detalheItem(it){
     ${it.foto?`<div class="gallery"><figure><img ${imgAttr(it.foto)} alt=""></figure></div>`:''}
     <div class="rec-valor"><small>Saldo em estoque</small><b>${fmtQ(s)} ${esc(it.unidade||'')}</b><span>${it.minimo!==''&&it.minimo!=null?`Mínimo: ${fmtQ(it.minimo)} ${esc(it.unidade||'')}`:'Sem estoque mínimo definido'}</span></div>
     <dl class="kv">
+      <div><dt>Grupo</dt><dd>${iconeGrupo(grupoDe(it))} ${esc(grupoDe(it))}</dd></div>
       <div><dt>Local</dt><dd>${esc(it.local||'—')}</dd></div>
       <div><dt>Aplicação</dt><dd>${esc(it.aplicacao||'—')}</dd></div>
       <div><dt>Cód. fabricante</dt><dd>${esc(it.codigoFabricante||'—')}</dd></div>
@@ -168,7 +197,7 @@ async function resolverLinhas(linhas){
   for(const l of linhas){
     if(l.itemId || !(l.desc||'').trim()) continue;
     const ex=achaItemPorTexto(l.desc); if(ex){ l.itemId=ex.id; l.desc=ex.nome; continue; }
-    const it={id:'it-'+uid(), categoria:'almox', medidor:'h', docs:[], codigo:proximoCodigo(), nome:l.desc.trim(), unidade:'un', local:'', minimo:'', aplicacao:'', codigoFabricante:'', foto:null, tipo:'Item do almoxarifado', ordem:9000};
+    const it={id:'it-'+uid(), categoria:'almox', medidor:'h', docs:[], codigo:proximoCodigo(), nome:l.desc.trim(), grupo:almoxGrupo||'', unidade:'un', local:'', minimo:'', aplicacao:'', codigoFabricante:'', foto:null, tipo:'Item do almoxarifado', ordem:9000};
     await saveRecord('maquinas',it); await loadMaquinas(); l.itemId=it.id; novos.push(it);
   }
   return novos;
@@ -188,6 +217,7 @@ function formCompra(r, itensPre){
       </div>
       <label class="f"><span>Fornecedor</span><input class="in" name="fornecedor" list="dlForn" placeholder="Ex.: Norte Equipamentos" value="${esc(r.fornecedor||'')}"><datalist id="dlForn"></datalist></label>
       <h3 class="sec">Itens comprados</h3>
+      ${almoxGrupo?`<p class="note">Item novo digitado aqui entra em ${iconeGrupo(almoxGrupo)} <b>${esc(almoxGrupo)}</b>.</p>`:''}
       <div id="cpL"></div>
       <button type="button" class="btn ghost mt8" id="cpAdd">＋ Adicionar item</button>
       <div class="totbox mt8"><small>Total da compra</small><b id="cpTot">R$ 0,00</b></div>

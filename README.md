@@ -54,6 +54,19 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 - **Assistente:** lança e corrige equipamentos, documentos, revisões, OS, recibos, compras e saídas. Não vê custos, não finaliza OS, não altera OS finalizada e não exclui nada.
 - Regras no banco em `supabase/papel-assistente.sql` (já aplicado). Em **Gerenciar acessos** dá para liberar como Membro ou Assistente.
 
+## v3.19.0 — Ferramentas no almoxarifado
+- Todo item do almoxarifado tem um **grupo**. Já vêm dois: **📦 Peças e materiais** (o padrão: item sem grupo fica aqui) e **🔧 Ferramentas**. No cadastro do item dá para tocar num deles ou digitar um grupo novo.
+- Na tela do almoxarifado, os botões do alto filtram por grupo (**Todos**, **📦 Peças e materiais**, **🔧 Ferramentas**) e a lista sai separada por grupo.
+- Com um grupo selecionado, **＋ Novo item** já abre nesse grupo, e item novo digitado em **🛒 Lançar compra** entra nele (o formulário avisa).
+- O grupo aparece no detalhe do item e entra na busca.
+- O grupo fica no próprio cadastro do item (campo `grupo`); o banco não mudou.
+
+## v3.18.0 — Certificado do tacógrafo
+- No item **Tacógrafo (aferição)** dos caminhões, o botão **🔎 Consultar no Inmetro** abre a consulta pública do certificado do cronotacógrafo (só pela placa, sem login), com placa e Renavam para copiar, e já deixa o certificado novo pronto para anexar com a validade.
+- O certificado baixado desse site vem com final **.html**, mas é um PDF. Os campos de arquivo do app passam a aceitar esse arquivo: o tipo é conferido pelo conteúdo e ele fica salvo como **.pdf**. Se for mesmo uma página da internet, o app avisa.
+- O nome do anexo também é corrigido ao abrir, compartilhar ou baixar: arquivo que é PDF sai com final .pdf.
+- O certificado salvo pelo botão recebe o nome padrão "Tacógrafo INMETRO até DD-MM-AAAA - <equipamento> <placa>.pdf".
+
 ## v3.17.0 — Zebra no Windows
 - No Windows, o botão **🖨️ Imprimir na Zebra** abre a janela de impressão do navegador já com a etiqueta, num PDF do tamanho exato dela (100 × 150 mm). Na primeira vez escolha a impressora **ZDesigner ZD220**; o Chrome lembra a escolha.
 - O botão por USB não aparece mais no Windows: lá o driver da Zebra fica com a porta USB e o navegador recebia "Access denied". No Mac e no Android a impressão direta por USB continua igual.
@@ -248,9 +261,3 @@ O equipamento padrão passa a se chamar **Prancha Pastre** (marca que consta no 
 - Cada membro/assistente tem **🔑 Nova senha provisória** (a antiga deixa de valer). Senha de administrador não se troca por aqui.
 - No primeiro acesso com senha provisória o app obriga a pessoa a criar a própria senha.
 - Bloquear / Desbloquear continuam iguais.
-
-## v3.18.0 — Certificado do tacógrafo
-- No item **Tacógrafo (aferição)** dos caminhões, o botão **🔎 Consultar no Inmetro** abre a consulta pública do certificado do cronotacógrafo (só pela placa, sem login), com placa e Renavam para copiar, e já deixa o certificado novo pronto para anexar com a validade.
-- O certificado baixado desse site vem com final **.html**, mas é um PDF. Os campos de arquivo do app passam a aceitar esse arquivo: o tipo é conferido pelo conteúdo e ele fica salvo como **.pdf**. Se for mesmo uma página da internet, o app avisa.
-- O nome do anexo também é corrigido ao abrir, compartilhar ou baixar: arquivo que é PDF sai com final .pdf.
-- O certificado salvo pelo botão recebe o nome padrão "Tacógrafo INMETRO até DD-MM-AAAA - <equipamento> <placa>.pdf".
