@@ -54,6 +54,14 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 - **Assistente:** lança e corrige equipamentos, documentos, revisões, OS, recibos, compras e saídas. Não vê custos, não finaliza OS, não altera OS finalizada e não exclui nada.
 - Regras no banco em `supabase/papel-assistente.sql` (já aplicado). Em **Gerenciar acessos** dá para liberar como Membro ou Assistente.
 
+## v3.20.0 — Instalar o app em um toque
+- Endereço novo: **https://bm.beltem.com.br**. O antigo (brunomenegalli.github.io/controle-frota) redireciona sozinho, e o QR das etiquetas já impressas continua valendo.
+- **📲 Instalar o app** no menu: no celular e no tablet Android e no computador (Chrome ou Edge), o botão **Instalar agora** chama a instalação do navegador num toque. No iPhone e no iPad, mostra o passo a passo do aparelho (Compartilhar › Adicionar à Tela de Início).
+- Quando o BM está aberto no navegador, um aviso no rodapé oferece a instalação. O ✕ esconde o aviso por 30 dias.
+- QR code e link com `#instalar` para instalar em outro aparelho: o BM abre já com o passo a passo daquele aparelho.
+- Dica para deixar o BM fixo num aparelho do setor (Fixar app no Android, Acesso Guiado no iPhone/iPad, quiosque no Windows).
+- O app instalado acompanha a rotação da tela (antes ficava só em pé), para usar o tablet deitado.
+
 ## v3.19.0 — Ferramentas no almoxarifado
 - Todo item do almoxarifado tem um **grupo**. Já vêm dois: **📦 Peças e materiais** (o padrão: item sem grupo fica aqui) e **🔧 Ferramentas**. No cadastro do item dá para tocar num deles ou digitar um grupo novo.
 - Na tela do almoxarifado, os botões do alto filtram por grupo (**Todos**, **📦 Peças e materiais**, **🔧 Ferramentas**) e a lista sai separada por grupo.

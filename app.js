@@ -1,6 +1,6 @@
 'use strict';
 /* BM Sistemas — Controle de Frota — PWA offline. Dados ficam no aparelho (IndexedDB). */
-const APP_VERSION = '3.19.0';
+const APP_VERSION = '3.20.0';
 const MAX_PX = 1280, JPEG_Q = 0.8;
 
 /* Categorias: definem campos (série x chassi/placa), itens de vencimento e checklist da OS */
@@ -2522,8 +2522,10 @@ function renderLoginScreen(){
     <h2>🔒 Acesso à frota — BM Sistemas</h2>
     <p class="note">Faça login com sua conta para carregar e sincronizar os equipamentos e Ordens de Serviço na nuvem.</p>
     <button class="btn pri" id="bGoLogin">Entrar com e-mail e senha</button>
+    ${instalado()?'':'<button class="btn ghost mt8" id="bInstLogin">📲 Instalar o app neste aparelho</button>'}
   </div></div>`;
   $('#bGoLogin').onclick=()=>formLogin();
+  if($('#bInstLogin')) $('#bInstLogin').onclick=instalar;
 }
 function menu(){
   const u=window.Cloud && Cloud.isEnabled() ? Cloud.getUser() : null;
@@ -2546,7 +2548,7 @@ function menu(){
     ${podeLancar()?`<button class="btn ghost" id="mAdd">＋ Adicionar equipamento</button>`:''}
     ${souAdmin()?`<button class="btn ghost" id="mExp">⬇️ Exportar backup (arquivo)</button>
     <button class="btn ghost" id="mImp">⬆️ Importar backup</button>`:''}
-    <button class="btn ghost" id="mInst">📱 Instalar na tela inicial</button>
+    <button class="btn ghost" id="mInst">📲 Instalar o app (celular, tablet e computador)</button>
     <button class="btn ghost" id="mCred">ℹ️ Sobre e créditos das fotos</button>
     <input type="file" id="impFile" accept="application/json,.json" hidden>
     <p class="note">☁️ Com login na nuvem, o celular e o computador passam a mostrar os mesmos registros. Mesmo assim, use <b>Exportar backup</b> de vez em quando.</p>
@@ -2869,14 +2871,74 @@ async function importar(file){
   if(nuvem) try{ await Cloud.syncNow(); await Cloud.syncNow(); }catch(_){}  // 2ª rodada envia o que entrou na fila durante a 1ª
   fechar(); toast('Importado ✔'); await loadMaquinas(); await calcAlertas(); selecionar(atual && (atual.startsWith('__')||maquinas.some(x=>x.id===atual))?atual:'__home');
 }
-let deferredPrompt=null;
-window.addEventListener('beforeinstallprompt',e=>{ e.preventDefault(); deferredPrompt=e; });
-async function instalar(){
-  if(deferredPrompt){ deferredPrompt.prompt(); await deferredPrompt.userChoice; deferredPrompt=null; return; }
-  abrir('Instalar na tela inicial', `<div class="block"><b>iPhone (Safari):</b> toque em <b>Compartilhar</b> (quadrado com seta) → <b>Adicionar à Tela de Início</b>.</div>
-    <div class="block"><b>Android (Chrome):</b> toque no menu <b>⋮</b> → <b>Adicionar à tela inicial</b> / <b>Instalar app</b>.</div>
-    <p class="note">Depois de instalado, o app abre como um aplicativo e funciona mesmo sem internet.</p>`);
+/* ---------- Instalar o app (v3.20.0) ---------- */
+let deferredPrompt=null, _initOk=false;
+const instalado=()=> (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone===true;
+function aparelho(){
+  const ua=navigator.userAgent||'';
+  if(/iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints>1)) return 'ipad';
+  if(/iPhone|iPod/.test(ua)) return 'iphone';
+  if(/Android/.test(ua)) return /Mobile/.test(ua) ? 'android' : 'tablet';
+  if(/Windows/.test(ua)) return 'windows';
+  if(/Macintosh/.test(ua)) return 'mac';
+  return 'outro';
 }
+const NOME_APARELHO={iphone:'iPhone', ipad:'iPad', android:'celular Android', tablet:'tablet Android', windows:'computador Windows', mac:'Mac', outro:'este aparelho'};
+const PASSOS_INSTALAR={
+  iphone:`No <b>Safari</b>, toque em <b>Compartilhar</b> (quadrado com seta ⬆️, na barra de baixo) › <b>Adicionar à Tela de Início</b> › <b>Adicionar</b>.`,
+  ipad:`No <b>Safari</b>, toque em <b>Compartilhar</b> (quadrado com seta ⬆️, no alto, ao lado do endereço) › <b>Adicionar à Tela de Início</b> › <b>Adicionar</b>.`,
+  android:`No <b>Chrome</b>, toque no menu <b>⋮</b> › <b>Instalar app</b> (ou <b>Adicionar à tela inicial</b>) › <b>Instalar</b>. No navegador da Samsung: menu <b>≡</b> › <b>Adicionar página a</b> › <b>Tela inicial</b>.`,
+  tablet:`No <b>Chrome</b>, toque no menu <b>⋮</b> (no alto, à direita) › <b>Instalar app</b> (ou <b>Adicionar à tela inicial</b>) › <b>Instalar</b>. No navegador da Samsung: menu <b>≡</b> › <b>Adicionar página a</b> › <b>Tela inicial</b>.`,
+  windows:`No <b>Chrome</b> ou no <b>Edge</b>, clique no ícone de instalar que aparece na barra de endereço, à direita, ou procure <b>Instalar</b> no menu do navegador. O BM ganha ícone na área de trabalho e no menu Iniciar.`,
+  mac:`No <b>Chrome</b> ou no <b>Edge</b>, clique no ícone de instalar na barra de endereço, à direita. No <b>Safari</b>: menu <b>Arquivo</b> › <b>Adicionar ao Dock</b>.`,
+  outro:`Abra este endereço no <b>Chrome</b> ou no <b>Edge</b> e use a opção <b>Instalar</b> do navegador.`
+};
+const linkInstalar=()=> location.origin+location.pathname+'#instalar';
+async function instalarAgora(){
+  if(!deferredPrompt) return false;
+  const p=deferredPrompt; deferredPrompt=null;
+  try{ p.prompt(); const r=await p.userChoice; if(r && r.outcome==='accepted'){ fecharBarraInstalar(); toast('Instalando o BM ✔'); } }catch(_){}
+  return true;
+}
+function instalar(){
+  const ap=aparelho();
+  const topo = instalado()
+    ? `<div class="block">✔ O BM já está instalado e aberto como aplicativo neste aparelho.</div>`
+    : deferredPrompt
+      ? `<button class="btn pri" id="iAgora">📲 Instalar agora</button><p class="note">Um toque e o ícone do BM aparece na tela${ap==='windows'||ap==='mac'?', na área de trabalho e na lista de programas':''}.</p>`
+      : `<div class="block"><small>Neste aparelho (${NOME_APARELHO[ap]})</small>${PASSOS_INSTALAR[ap]}</div>`;
+  const outros=['iphone','ipad','android','tablet','windows','mac'].filter(k=>k!==ap).map(k=>`<p><b>${NOME_APARELHO[k][0].toUpperCase()+NOME_APARELHO[k].slice(1)}:</b> ${PASSOS_INSTALAR[k]}</p>`).join('');
+  const body=abrir('Instalar o BM', `${topo}
+    <h3 class="sec">Instalar em outro aparelho</h3>
+    <div style="text-align:center">${qrSvg(linkInstalar())}</div>
+    <p class="note" style="text-align:center">Aponte a câmera do celular ou do tablet para o QR code e toque no link. O BM abre já com o passo a passo daquele aparelho.</p>
+    <div class="stack"><button class="btn ghost" id="iCopia">📋 Copiar o link de instalação</button></div>
+    <details class="block"><summary><b>Passo a passo dos outros aparelhos</b></summary>${outros}</details>
+    <details class="block"><summary><b>Deixar o BM fixo num aparelho do setor</b></summary>
+      <p><b>Android:</b> ligue <b>Fixar app</b> (ou <b>Fixação de tela</b>) nas configurações de segurança e fixe o BM pela tela de apps recentes.</p>
+      <p><b>iPhone e iPad:</b> Ajustes › Acessibilidade › <b>Acesso Guiado</b>; depois, com o BM aberto, toque 3 vezes no botão lateral.</p>
+      <p><b>Windows:</b> Configurações › Contas › <b>Configurar um quiosque</b>.</p>
+    </details>
+    <p class="note">Depois de instalado, o BM abre como aplicativo, em tela cheia, e funciona mesmo sem internet. No iPhone e no iPad, faça o login dentro do app instalado.</p>`);
+  if($('#iAgora',body)) $('#iAgora',body).onclick=async()=>{ await instalarAgora(); fechar(); };
+  $('#iCopia',body).onclick=async()=>{ try{ await navigator.clipboard.writeText(linkInstalar()); toast('Link copiado ✔'); }catch(_){ prompt('Copie o link:', linkInstalar()); } };
+}
+function fecharBarraInstalar(){ const b=document.getElementById('instBar'); if(b) b.remove(); }
+function ofertaInstalar(){
+  if(!_initOk || instalado() || ASSINAR || document.getElementById('instBar')) return;
+  try{ const off=+localStorage.getItem('bm.inst.off')||0; if(Date.now()-off < 30*864e5) return; }catch(_){}
+  const ap=aparelho();
+  if(!deferredPrompt && ap!=='iphone' && ap!=='ipad') return;
+  const d=document.createElement('div'); d.id='instBar';
+  d.style.cssText='position:fixed;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom) + 14px);z-index:40;background:#0f1b2d;color:#fff;border-radius:12px;padding:10px 12px;display:flex;gap:10px;align-items:center;box-shadow:0 6px 20px rgba(0,0,0,.35);font-size:15px;max-width:560px;margin:0 auto';
+  d.innerHTML=`<img src="icons/icon-192.png" alt="" style="width:34px;height:34px;border-radius:8px"><span style="flex:1">Instale o BM na tela do ${esc(NOME_APARELHO[ap])}</span><button id="instSim" style="background:#f2b705;color:#111;border:0;border-radius:8px;padding:8px 12px;font-weight:700">Instalar</button><button id="instNao" aria-label="Agora não" style="background:transparent;color:#fff;border:0;font-size:18px;padding:4px 6px">✕</button>`;
+  document.body.appendChild(d);
+  d.querySelector('#instSim').onclick=async()=>{ if(!(await instalarAgora())) instalar(); };
+  d.querySelector('#instNao').onclick=()=>{ try{ localStorage.setItem('bm.inst.off', String(Date.now())); }catch(_){} fecharBarraInstalar(); };
+}
+window.addEventListener('beforeinstallprompt',e=>{ e.preventDefault(); deferredPrompt=e; ofertaInstalar(); });
+window.addEventListener('appinstalled',()=>{ deferredPrompt=null; fecharBarraInstalar(); toast('BM instalado ✔'); });
+const pedeInstalar=()=>{ if(!/[#&]instalar\b/.test(location.hash)) return false; try{ history.replaceState({},document.title,location.pathname+location.search); }catch(_){} instalar(); return true; };
 function creditos(){
   abrir('Sobre', `<div class="block"><b>BM Sistemas — Controle de Frota</b> v${APP_VERSION}<br>Ordens de serviço com checklist, assinatura e PDF; revisões com fotos, horímetro/hodômetro, mecânico e custos; documentos e alertas de vencimento. Funciona offline.</div>
     <div class="block"><small>Onde ficam os dados</small>Com a <b>nuvem ligada</b> (login no app), os registros, fotos e assinaturas sincronizam entre o celular e o computador. Sem login, tudo continua só neste aparelho — faça <b>Exportar backup</b> com frequência.</div>
@@ -2931,6 +2993,15 @@ $('#btnValores').onclick=()=>{ if(!(window.Cloud&&Cloud.isAdmin&&Cloud.isAdmin()
   if(navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(()=>{});
   if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).catch(()=>{});
   verificarVersao(); document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') verificarVersao(); });
+  _initOk=true;
+  if(!pedeInstalar()){
+    // iPhone/iPad sem o app: o login feito no Safari não passa para o app instalado, então mostra primeiro como instalar (uma vez por sessão)
+    const ap=aparelho(); let off=0; try{ off=+localStorage.getItem('bm.inst.off')||0; }catch(_){}
+    const iosNovo=(ap==='iphone'||ap==='ipad') && !instalado() && cloud.enabled && !cloud.session && !ASSINAR && !conv;
+    if(iosNovo && Date.now()-off>30*864e5 && !sessionStorage.getItem('bm.inst.ios')){ try{ sessionStorage.setItem('bm.inst.ios','1'); }catch(_){} instalar(); }
+    ofertaInstalar();
+  }
+  window.addEventListener('hashchange',pedeInstalar);
 })();
 /* Aviso de versão nova: compara com version.txt do servidor (sem cache) */
 let _avisoVersao=false;
