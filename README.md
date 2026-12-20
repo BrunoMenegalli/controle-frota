@@ -54,6 +54,11 @@ Se esquecer a senha, use **Esqueci a senha**: chega um e-mail com link para **Cr
 - **Assistente:** lança e corrige equipamentos, documentos, revisões, OS, recibos, compras e saídas. Não vê custos, não finaliza OS, não altera OS finalizada e não exclui nada.
 - Regras no banco em `supabase/papel-assistente.sql` (já aplicado). Em **Gerenciar acessos** dá para liberar como Membro ou Assistente.
 
+## v3.21.0 — Documentos nas compras do almoxarifado
+- Na compra do almoxarifado (no detalhe do item, toque na compra), o botão **📁 Documentos desta compra** guarda a nota fiscal, o comprovante de pagamento, o recibo, o orçamento e a garantia, para abrir, imprimir, compartilhar e baixar.
+- Os arquivos ficam no próprio lançamento da compra (campo `arquivos`), como nos lançamentos privados. Nota, comprovante, recibo e orçamento só o administrador vê; garantia e outros a equipe também vê.
+- Só o administrador anexa. O banco não mudou.
+
 ## v3.20.0 — Instalar o app em um toque
 - Endereço novo: **https://bm.beltem.com.br**. O antigo (brunomenegalli.github.io/controle-frota) redireciona sozinho, e o QR das etiquetas já impressas continua valendo.
 - **📲 Instalar o app** no menu: no celular e no tablet Android e no computador (Chrome ou Edge), o botão **Instalar agora** chama a instalação do navegador num toque. No iPhone e no iPad, mostra o passo a passo do aparelho (Compartilhar › Adicionar à Tela de Início).

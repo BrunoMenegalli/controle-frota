@@ -310,10 +310,55 @@ function detalheMov(r){
     ${r.observacoes?`<div class="block"><small>Observações</small>${esc(r.observacoes)}</div>`:''}
     <div class="stack">
       ${compra?`<button class="btn pri" id="mvEtq">🏷️ Imprimir etiquetas destes itens</button>`:''}
+      ${compra&&(souAdmin()||docsCompraAlmox(r).length)?`<button class="btn ghost" id="mvDocs">📁 Documentos desta compra${docsCompraAlmox(r).length?` (${docsCompraAlmox(r).length})`:''}</button>`:''}
       ${podeLancar()?`<button class="btn ghost" id="mvEdit">✎ Editar</button>`:''}
     </div>`);
   if(compra) $('#mvEtq',body).onclick=()=>formEtiquetas((r.pecas||[]).filter(l=>l.itemId).map(l=>({id:l.itemId, qtd:1})));
+  const bDocs=$('#mvDocs',body); if(bDocs) bDocs.onclick=async()=>listaDocsCompraAlmox(recVis(await getOne('revisoes',r.id)||r));
   if(podeLancar()) $('#mvEdit',body).onclick=async()=>{ const raw=await getOne('revisoes',r.id); compra?formCompra(raw):formSaida(raw); };
+}
+
+/* ---------- documentos da compra do almoxarifado ----------
+ * A compra do almoxarifado não tem equipamento: a nota, o comprovante e a garantia ficam no próprio lançamento (r.arquivos),
+ * como nos lançamentos privados. Na nuvem sobem para nf/arq/__almox (nota, comprovante, recibo, orçamento: só o administrador lê)
+ * ou doc/arq/__almox (garantia e outros: a equipe também lê). */
+function docsCompraAlmox(r){ return (r&&Array.isArray(r.arquivos)?r.arquivos:[]).filter(a=>a && (souAdmin() || !CAT_FIN.includes(a.categoria))); }
+function listaDocsCompraAlmox(r){
+  const arqs=docsCompraAlmox(r).slice().sort((a,b)=>(b.data||'').localeCompare(a.data||''));
+  const loja=String(r.fornecedor||'Almoxarifado').split(' — ')[0];
+  const body=abrir(`Documentos da compra de ${dataBR(r.data)}`, `
+    <p class="note">${esc(loja)}${r.nf?' · NF '+esc(r.nf):''}</p>
+    <div class="list">${arqs.length?arqs.map((a,i)=>`<button class="item" data-da="${i}"><div class="th th-os">${/pdf/.test(a.tipo||'')?'📄':'🖼️'}</div>
+      <div class="meta"><b>${esc(a.desc||a.categoria||'Arquivo')}</b><span>${esc(a.categoria||'Outro')}${a.data?' · '+dataBR(a.data):''}</span></div></button>`).join(''):`<div class="empty">Nenhum documento anexado${souAdmin()?' ainda.':'.'}</div>`}</div>
+    ${souAdmin()?`<button class="btn ghost mt8" id="daAdd">＋ Anexar documento a esta compra</button>`:''}
+    <p class="note">Nota fiscal, comprovante, recibo e orçamento aparecem só para o administrador. Garantia e outros aparecem para a equipe.</p>`);
+  body.querySelectorAll('[data-da]').forEach(b=>b.onclick=()=>{ const a=arqs[+b.dataset.da]; if(a) abrirArquivo(a.ref, a.nome, a.tipo, (a.desc||a.categoria||'Arquivo')+' — '+loja, `${a.categoria||'Arquivo'}-${loja}-${a.data||''}`); });
+  const add=$('#daAdd',body); if(add) add.onclick=()=>formArquivoCompraAlmox(r);
+}
+function formArquivoCompraAlmox(r){
+  if(!souAdmin()) return;
+  const cats=CAT_ARQ.filter(c=>c!=='Documento do veículo' && c!==CAT_VENDA);
+  const body=abrir('Adicionar arquivo — compra de '+dataBR(r.data), `
+    <form id="fArqAlx" class="stack">
+      <label class="f"><span>Tipo</span><select class="in" name="cat">${cats.map(c=>`<option>${esc(c)}</option>`).join('')}</select></label>
+      <label class="f"><span>Descrição</span><input class="in" name="desc" placeholder="Ex.: NF-e 1234 — nome da loja"></label>
+      <label class="f"><span>Data</span><input class="in" type="date" name="data" value="${esc(r.data||hoje())}"></label>
+      <label class="f"><span>Arquivo(s) — PDF ou foto, até 10 MB cada</span><input class="in" type="file" name="arq" accept="${ACEITA_ARQ}" multiple required></label>
+      <button class="btn pri" type="submit">💾 Salvar arquivo</button>
+      <p class="note">Fica guardado nesta compra, para ver, imprimir e exportar.</p>
+    </form>`);
+  $('#fArqAlx',body).onsubmit=async e=>{
+    e.preventDefault(); const f=e.target; const fls=[...f.arq.files]; if(!fls.length) return;
+    if(fls.some(x=>x.size>10*1024*1024)){ toast('Algum arquivo passa de 10 MB'); return; }
+    const prontos=await prepararArquivos(fls); if(prontos.length!==fls.length) return;   // o aviso já apareceu e o formulário continua aberto
+    let novos=prontos.map(a=>({id:'a'+uid(), categoria:f.cat.value, desc:f.desc.value.trim()||a.nome, data:f.data.value, revisaoId:r.id, nome:a.nome, tipo:a.tipo, ref:a.blob, criadoEm:Date.now()}));
+    novos=(await comDocumentosEnviados({id:ALMOX_ID, arquivos:novos})).arquivos;   // com internet, já voltam com a referência
+    const base=await getOne('revisoes',r.id)||semFinanceiro({...r});
+    const obj={...base, arquivos:[...(Array.isArray(base.arquivos)?base.arquivos:[]), ...novos]};
+    await saveRecord('revisoes',obj); fechar(); toast(novos.length>1?novos.length+' arquivos salvos ✔':'Arquivo salvo ✔');
+    if(atual==='__almox') renderAlmox();
+    listaDocsCompraAlmox(recVis(obj));
+  };
 }
 
 /* ---------- etiquetas (Zebra ZD220 · rolo de 100 × 150 mm · 203 dpi) ----------
